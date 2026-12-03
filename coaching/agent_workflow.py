@@ -20,6 +20,25 @@ except ModuleNotFoundError:
     from visual_evidence import extract_visual_evidence
 
 
+EARLY_DAMAGE_THRESHOLD_SEC = 8.0
+
+
+def _seconds_into_round(window: dict[str, Any]) -> float:
+    """Time of the window's center event relative to its round start.
+
+    Windows built from real logs carry ``round_time_sec``; ``center_time_sec``
+    there is a Unix timestamp and is only used when it is already round-relative
+    (hand-built windows), never as an absolute time.
+    """
+    round_time = window.get("round_time_sec")
+    if round_time is not None:
+        return float(round_time)
+    center_time = window.get("center_time_sec")
+    if center_time is None or float(center_time) > 3600.0:
+        return float("inf")
+    return float(center_time)
+
+
 def extract_window_signals(event_windows: list[dict[str, Any]]) -> dict[str, Any]:
     total_windows = len(event_windows)
     if total_windows == 0:
@@ -45,7 +64,7 @@ def extract_window_signals(event_windows: list[dict[str, Any]]) -> dict[str, Any
 
         if (
             "player_took_damage" in tags
-            and window.get("center_time_sec", 999) < 8.0
+            and _seconds_into_round(window) < EARLY_DAMAGE_THRESHOLD_SEC
             and round_index is not None
             and round_index not in early_death_rounds
         ):
@@ -110,11 +129,23 @@ def build_query_from_gameplay_stats(
     return " ".join(parts) if parts else "decision making angle timing reset consistency"
 
 
+SIGNAL_QUERIES = {
+    "accuracy": "crosshair aim pre-aim burst recoil first shot accuracy",
+    "exposure": "cover open lanes reposition retreat after contact",
+    "damage_trade": "low-percentage fights break line of sight reset survival",
+    "losing_rounds": "decision making angle timing hold cover information",
+    "early_damage": "pre-aim angles before peeking cover re-peek",
+    "data_quality": "measurable goals review one mistake pattern per round",
+    "consistency": "isolate one skill per block measurable goals practice",
+}
+
+
 def build_action_items(
     gameplay_stats: dict[str, Any],
     window_signals: dict[str, Any],
-    retrieved: list[tuple[float, str]],
+    retriever: LocalKnowledgeRetriever | None = None,
 ) -> list[dict[str, str]]:
+    """One action item per detected weakness, each grounded in its own retrieval."""
     hit_rate = gameplay_stats.get("hit_rate", 0.0)
     win_rate = gameplay_stats.get("win_rate", 0.0)
     enemy_hit_rate = gameplay_stats.get("enemy_hit_rate", 0.0)
@@ -124,41 +155,59 @@ def build_action_items(
     early_deaths = window_signals.get("rounds_with_early_death", [])
     reaction_violation = gameplay_stats.get("reaction_delay_violation", False)
 
-    signals: list[tuple[str, str]] = []
+    # (signal key, reason, priority)
+    signals: list[tuple[str, str, str]] = []
 
     if hit_rate < 0.2 or miss_window_rate > 0.6:
         signals.append((
+            "accuracy",
             f"Hit rate is {hit_rate:.0%} and misses occurred in {miss_window_rate:.0%} of windows",
             "high",
         ))
     if enemy_hit_rate > 0.65 or damage_window_rate > 0.6:
         signals.append((
+            "exposure",
             f"Enemy landed {enemy_hit_rate:.0%} of shots; player took damage in {damage_window_rate:.0%} of windows",
             "high",
         ))
     if damage_diff < -200:
         signals.append((
-            f"Damage differential is {damage_diff:+.0f} — taking more damage than dealing",
+            "damage_trade",
+            f"Damage differential is {damage_diff:+.0f}: taking more damage than dealing",
             "high" if damage_diff < -500 else "medium",
         ))
     if win_rate < 0.4:
         signals.append((
-            f"Win rate is {win_rate:.0%} — losing most rounds",
+            "losing_rounds",
+            f"Win rate is {win_rate:.0%}: losing most rounds",
             "high" if win_rate < 0.25 else "medium",
         ))
     if early_deaths:
-        signals.append((f"Dying early (within 8s) in rounds {early_deaths}", "medium"))
+        signals.append((
+            "early_damage",
+            f"Taking damage within {EARLY_DAMAGE_THRESHOLD_SEC:.0f}s of round start in rounds {early_deaths}",
+            "medium",
+        ))
     if reaction_violation:
-        signals.append(("Reaction delay violation detected — some rounds may have unreliable data", "low"))
+        signals.append((
+            "data_quality",
+            "Enemy reacted faster than human limits in some rounds; treat those rounds' results with caution",
+            "low",
+        ))
     if not signals:
-        signals.append(("No strong weakness detected — focus on consistency", "low"))
+        signals.append(("consistency", "No strong weakness detected: focus on consistency", "low"))
 
-    # Cap signals to retrieved passages to avoid empty tips; cycle retrieved if needed
-    items = []
-    for i, (reason, priority) in enumerate(signals):
-        tip_passage = retrieved[i % len(retrieved)][1] if retrieved else ""
-        tip = tip_passage.split("\n")[0].strip("- ").strip()
-        items.append({"tip": tip, "priority": priority, "signal_reason": reason})
+    if retriever is None:
+        kb_path = pathlib.Path(__file__).resolve().parent / "knowledge" / "tips.md"
+        retriever = LocalKnowledgeRetriever(str(kb_path))
+
+    items: list[dict[str, str]] = []
+    used: set[str] = set()
+    for key, reason, priority in signals:
+        candidates = retriever.retrieve(SIGNAL_QUERIES[key], top_k=len(retriever.passages))
+        tip = next((passage for _, passage in candidates if passage not in used), "")
+        used.add(tip)
+        items.append({"tip": tip, "priority": priority, "signal_reason": reason, "signal": key})
     return items
 
 
@@ -175,22 +224,22 @@ def build_summary(
     lines: list[str] = []
 
     if win_rate >= 0.6:
-        lines.append(f"You won {win_rate:.0%} of rounds — solid performance overall.")
+        lines.append(f"You won {win_rate:.0%} of rounds: solid performance overall.")
     elif win_rate >= 0.4:
-        lines.append(f"You won {win_rate:.0%} of rounds — room to improve consistency.")
+        lines.append(f"You won {win_rate:.0%} of rounds: room to improve consistency.")
     else:
-        lines.append(f"You won {win_rate:.0%} of rounds — there are some clear areas to work on.")
+        lines.append(f"You won {win_rate:.0%} of rounds: there are some clear areas to work on.")
 
     if hit_rate < 0.2:
-        lines.append(f"Accuracy was low at {hit_rate:.0%} — prioritize crosshair placement and burst control.")
+        lines.append(f"Accuracy was low at {hit_rate:.0%}: prioritize crosshair placement and burst control.")
     elif hit_rate < 0.4:
-        lines.append(f"Accuracy was {hit_rate:.0%} — decent but tightening your first shot will help.")
+        lines.append(f"Accuracy was {hit_rate:.0%}: decent but tightening your first shot will help.")
 
     if damage_diff < -200:
-        lines.append(f"You took significantly more damage than you dealt ({damage_diff:+.0f}) — review positioning and trade decisions.")
+        lines.append(f"You took significantly more damage than you dealt ({damage_diff:+.0f}): review positioning and trade decisions.")
 
     if early_deaths:
-        lines.append(f"You died early in rounds {early_deaths} — consider a more patient entry.")
+        lines.append(f"You took damage early in rounds {early_deaths}: consider a more patient entry.")
 
     high_priority = [item for item in action_items if item["priority"] == "high"]
     if high_priority:
@@ -261,7 +310,7 @@ def generate_coaching_feedback(
     gameplay_summary = summarize_gameplay_stats(gameplay_stats, window_signals)
     query = build_query_from_gameplay_stats(gameplay_stats, window_signals)
     retrieved = retriever.retrieve(query=query, top_k=top_k)
-    action_items = build_action_items(gameplay_stats, window_signals, retrieved)
+    action_items = build_action_items(gameplay_stats, window_signals, retriever)
     summary = build_summary(gameplay_stats, window_signals, action_items)
 
     return {

@@ -42,7 +42,7 @@ class BenchmarkEnemyPoliciesTests(unittest.TestCase):
         self.assertIn("--scripted-player-profile=easy", godot)
         self.assertIn("--ppo-difficulty-profile=medium", godot)
         self.assertIn("--reward-profile=timeout_aim_assist", godot)
-        self.assertIn("--gameplay-log-dir=/logs", godot)
+        self.assertIn(f"--gameplay-log-dir={Path('/logs')}", godot)
 
     def test_flatten_result_exposes_presentation_metrics(self) -> None:
         metrics = {

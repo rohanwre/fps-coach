@@ -29,7 +29,7 @@ class AdaptiveCurriculumTests(unittest.TestCase):
         self.assertIn("--scripted-player-profile", command)
         self.assertIn("hard", command)
         self.assertIn("--load-model-path", command)
-        self.assertIn("/models/previous.zip", command)
+        self.assertIn(str(Path("/models/previous.zip")), command)
         self.assertEqual(save_path, Path("/models/adaptive_test_03_hard.zip"))
 
 

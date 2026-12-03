@@ -57,8 +57,20 @@ def event_round_index(event: dict[str, Any]) -> Any:
     return event.get("payload", {}).get("round_index")
 
 
+def build_round_start_times(events: list[dict[str, Any]]) -> dict[Any, float]:
+    """Map each round index to the time (seconds) its ``round_started`` event fired."""
+    starts: dict[Any, float] = {}
+    for event in events:
+        if event.get("event_type") == "round_started":
+            round_index = event_round_index(event)
+            if round_index is not None and round_index not in starts:
+                starts[round_index] = event_time_sec(event)
+    return starts
+
+
 def build_event_windows(events: list[dict[str, Any]], window_sec: float = 3.0) -> list[dict[str, Any]]:
     windows: list[dict[str, Any]] = []
+    round_starts = build_round_start_times(events)
     for event in events:
         if not is_key_event(event):
             continue
@@ -85,7 +97,7 @@ def build_event_windows(events: list[dict[str, Any]], window_sec: float = 3.0) -
         # from farthest to closest so its final image matches the center event.
         frame_events.sort(key=lambda candidate: abs(event_time_sec(candidate) - center_time), reverse=True)
         frame_paths = [str(candidate["payload"]["frame_path"]) for candidate in frame_events]
-        payload = event.get("payload", {})
+        round_start = round_starts.get(center_round_index)
         windows.append(
             {
                 "run_id": event.get("run_id", ""),
@@ -93,6 +105,8 @@ def build_event_windows(events: list[dict[str, Any]], window_sec: float = 3.0) -
                 "center_event_type": event.get("event_type"),
                 "center_event_index": event.get("event_index"),
                 "center_time_sec": center_time,
+                # Seconds since the round started; None when the log has no round_started event.
+                "round_time_sec": (center_time - round_start) if round_start is not None else None,
                 "window_sec": window_sec,
                 "events": context,
                 "frame_paths": frame_paths,

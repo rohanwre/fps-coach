@@ -17,7 +17,7 @@ training/evaluation scripts and coaching utilities.
 - `training/`: PPO training, policy playback, scripted baselines, benchmarks,
   and gameplay-log evaluation.
 - `coaching/`: event-window building, VLM-compatible visual evidence parsing,
-  retrieval-grounded coaching, and coaching metrics.
+  retrieval-grounded coaching (post-session and per-moment), and coaching metrics.
 - `coaching/knowledge/tips.md`: small local coaching knowledge base used by the
   retrieval workflow.
 - `tests/`: standard-library unit tests for training and coaching scripts.
@@ -108,7 +108,26 @@ Useful metrics include round completions, timeouts, shots fired, hits landed,
 hit rate, damage dealt, damage taken, line-of-sight violations, and movement
 jitter warnings.
 
-## Run Coaching Utilities
+## Run The Coaching Agent
+
+### Post-session coaching report
+
+Turn a whole gameplay log into a coaching report. This computes session stats
+(hit rate, win rate, damage differential, survival time), scans event windows
+for per-moment signals (missed shots, damage taken early in a round), and
+grounds one action item per weakness in `coaching/knowledge/tips.md`:
+
+```bash
+.venv/bin/python coaching/run_session_coach.py \
+  --input path/to/gameplay_log.jsonl \
+  --output coaching/output/session_coaching.json
+```
+
+It prints a readable summary and writes the full JSON report. `--output`
+defaults to `<log name>_coaching.json` next to the log; `--top-k` sets how many
+knowledge-base passages are attached as grounding.
+
+### Per-moment visual coaching
 
 Build coaching windows from a gameplay log:
 
@@ -118,16 +137,30 @@ Build coaching windows from a gameplay log:
   --output coaching/output/windows.jsonl
 ```
 
-Run coaching with offline visual-evidence fallback:
+Each window carries `round_time_sec` (seconds since the round started), which
+the coach uses to detect early-round damage.
+
+Run coaching with the offline visual-evidence fallback:
 
 ```bash
 .venv/bin/python coaching/run_visual_coach.py \
-  --windows coaching/output/windows.jsonl \
+  --input coaching/output/windows.jsonl \
   --output coaching/output/coaching.jsonl
 ```
 
-If a local OpenAI-compatible VLM server is available, pass its base URL and
-model name using the options exposed by `coaching/run_visual_coach.py`.
+To use a local OpenAI-compatible VLM instead of the offline fallback, set these
+environment variables before running it:
+
+- `COACH_VLM_ENDPOINT`: the server's base URL
+- `COACH_VLM_MODEL`: the model name
+- `COACH_VLM_API_KEY`: optional API key
+
+## Windows
+
+Use `.venv\Scripts\python` in place of `.venv/bin/python`, and activate the
+virtual environment with `.venv\Scripts\activate`. Without Godot RL Agents
+installed, the coaching scripts and the whole test suite still run on the
+standard library alone.
 
 ## Notes For Review
 

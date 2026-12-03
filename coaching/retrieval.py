@@ -12,6 +12,7 @@ import re
 from collections import Counter
 
 
+BLANK_LINE = "\n\n"
 TOKEN_RE = re.compile(r"[a-zA-Z0-9_]+")
 
 
@@ -27,14 +28,35 @@ class LocalKnowledgeRetriever:
         self.num_docs = len(self.passages)
 
     def _load_passages(self) -> list[str]:
+        """Split the knowledge base into passages.
+
+        Each markdown bullet is its own passage so a retrieved tip is one
+        actionable sentence. Headings are not passages; their words are added
+        to the bullets beneath them for scoring (see ``self.search_texts``).
+        Plain paragraphs are kept whole.
+        """
         raw = self.knowledge_path.read_text(encoding="utf-8")
-        chunks = [chunk.strip() for chunk in raw.split("\n\n") if chunk.strip()]
-        return chunks
+        passages: list[str] = []
+        self.search_texts: list[str] = []
+        heading = ""
+        for chunk in (chunk.strip() for chunk in raw.split(BLANK_LINE)):
+            if not chunk:
+                continue
+            lines = chunk.splitlines()
+            if all(line.lstrip().startswith("#") for line in lines):
+                heading = lines[-1].lstrip("#").strip()
+                continue
+            bullets = [line.strip()[2:].strip() for line in lines if line.strip().startswith(("- ", "* "))]
+            items = bullets if bullets and len(bullets) == len(lines) else [chunk]
+            for item in items:
+                passages.append(item)
+                self.search_texts.append(f"{heading} {item}".strip())
+        return passages
 
     def _compute_doc_freq(self) -> Counter[str]:
         counter: Counter[str] = Counter()
-        for passage in self.passages:
-            for token in set(tokenize(passage)):
+        for text in self.search_texts:
+            for token in set(tokenize(text)):
                 counter[token] += 1
         return counter
 
@@ -53,7 +75,10 @@ class LocalKnowledgeRetriever:
         return score_value
 
     def retrieve(self, query: str, top_k: int = 3) -> list[tuple[float, str]]:
-        scored = [(self.score(query, passage), passage) for passage in self.passages]
+        scored = [
+            (self.score(query, search_text), passage)
+            for search_text, passage in zip(self.search_texts, self.passages)
+        ]
         scored.sort(key=lambda item: item[0], reverse=True)
         return scored[:top_k]
 
