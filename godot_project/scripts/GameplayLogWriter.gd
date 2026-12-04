@@ -11,6 +11,7 @@ class_name GameplayLogWriter
 var _file: FileAccess
 var _run_id := ""
 var _event_index := 0
+var _path := ""
 
 
 func _ready() -> void:
@@ -49,12 +50,18 @@ func _get_all_command_line_args() -> Array[String]:
 
 
 func start_new_run() -> void:
+	if _file != null:
+		log_event("run_finished")
+		_file.close()
+		_file = null
+	_event_index = 0
 	var global_log_directory := ProjectSettings.globalize_path(log_directory)
 	DirAccess.make_dir_recursive_absolute(global_log_directory)
 
 	_run_id = _build_run_id()
 	var path := "%s/run_%s.jsonl" % [global_log_directory, _run_id]
 	_file = FileAccess.open(path, FileAccess.WRITE)
+	_path = path
 
 	if _file == null:
 		push_error("Could not open gameplay log at %s" % path)
@@ -92,12 +99,19 @@ func log_event(event_type: String, payload: Dictionary = {}) -> void:
 	}
 
 	_file.store_line(JSON.stringify(event))
-	_file.flush()
+	# Flushing every event keeps logs intact if a training run is killed. In the
+	# browser each flush hits IndexedDB, so only flush at run boundaries there.
+	if not OS.has_feature("web") or event_type in ["run_started", "round_ended", "match_finished"]:
+		_file.flush()
 	_event_index += 1
 
 
 func get_run_id() -> String:
 	return _run_id
+
+
+func get_log_path() -> String:
+	return _path
 
 
 func _exit_tree() -> void:

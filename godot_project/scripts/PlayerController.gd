@@ -23,6 +23,11 @@ class_name PlayerController
 @export var model_auto_fire_alignment_threshold := 0.985
 @export_enum("human", "easy", "medium", "hard", "adaptive") var scripted_profile := "human"
 @export var scripted_adaptive_profile_change_streak := 2
+## Demo bot: circle the cover after losing sight of the enemy (see EnemyController).
+@export var scripted_flank_enabled := false
+@export var flank_after_hidden_seconds := 1.0
+## Demo bot: when > 0, replaces the profile's shot alignment threshold.
+@export var scripted_shot_alignment_override := 0.0
 @onready var health: Health = get_node(health_path)
 @onready var weapon: RaycastWeapon = get_node(weapon_path)
 @onready var camera: Camera3D = get_node(camera_path)
@@ -41,6 +46,7 @@ var _scripted_post_shot_timer := 0.0
 var _scripted_adaptive_profile_index := 1
 var _scripted_last_enemy_trend := "stable"
 var _scripted_enemy_trend_streak := 0
+var _hidden_seconds := 0.0
 
 const SCRIPTED_PROFILE_SETTINGS := {
 	"easy": {
@@ -79,7 +85,6 @@ const SCRIPTED_PROFILE_ORDER := ["easy", "medium", "hard"]
 
 func _ready() -> void:
 	_spawn_transform = global_transform
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if ai_controller != null and ai_controller.has_method("init"):
 		ai_controller.init(self)
 
@@ -127,6 +132,7 @@ func reset_for_round() -> void:
 	_scripted_strafe_direction = 1.0
 	_scripted_strafe_flip_timer = 0.0
 	_scripted_post_shot_timer = 0.0
+	_hidden_seconds = 0.0
 	if ai_controller != null and ai_controller.has_method("on_round_reset"):
 		ai_controller.on_round_reset()
 
@@ -218,15 +224,23 @@ func _apply_scripted_control(delta: float) -> void:
 	elif distance < float(profile["stopping_distance"]):
 		forward_direction = -to_target.normalized()
 
+	_hidden_seconds = 0.0 if has_line_of_sight else _hidden_seconds + delta
+	var flanking := scripted_flank_enabled and _hidden_seconds >= flank_after_hidden_seconds
 	_scripted_strafe_flip_timer -= delta
-	if _scripted_strafe_flip_timer <= 0.0:
+	if _scripted_strafe_flip_timer <= 0.0 and not flanking:
 		_scripted_strafe_direction *= -1.0
 		_scripted_strafe_flip_timer = randf_range(0.45, 1.25)
 	var to_target_horizontal := to_target.normalized() if distance > 0.001 else -global_basis.z
 	var strafe_direction := to_target_horizontal.cross(Vector3.UP).normalized() * _scripted_strafe_direction
+	var aggression := float(profile["aggression"])
+	var strafe_strength := float(profile["strafe_strength"])
+	if flanking:
+		strafe_strength = 1.0
+		forward_direction = to_target_horizontal
+		aggression = 0.5
 	var move_direction := (
-		forward_direction * float(profile["aggression"])
-		+ strafe_direction * float(profile["strafe_strength"])
+		forward_direction * aggression
+		+ strafe_direction * strafe_strength
 	)
 	move_direction = _apply_scripted_obstacle_avoidance(move_direction, strafe_direction)
 	_apply_world_movement(move_direction, delta)
@@ -236,7 +250,7 @@ func _apply_scripted_control(delta: float) -> void:
 		and _scripted_post_shot_timer <= 0.0
 		and has_line_of_sight
 		and _model_line_of_sight_elapsed >= float(profile["reaction_delay"])
-		and get_aim_alignment() >= float(profile["shot_alignment_threshold"])
+		and get_aim_alignment() >= (scripted_shot_alignment_override if scripted_shot_alignment_override > 0.0 else float(profile["shot_alignment_threshold"]))
 	):
 		_shoot()
 		_scripted_post_shot_timer = float(profile["post_shot_delay"])

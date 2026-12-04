@@ -34,6 +34,13 @@ signal shot_blocked(reason: String, aim_alignment: float, line_of_sight: bool, r
 @export var model_assisted_shots_use_target_point := true
 @export var model_assisted_shot_spread_degrees := 0.0
 @export_enum("easy", "medium", "hard", "adaptive") var model_difficulty_profile := "adaptive"
+## Human play only: scripted shots get per-profile aim spread so the enemy can miss.
+## Off by default so scripted baselines and benchmarks keep their original behavior.
+@export var scripted_aim_spread_enabled := false
+## Human play only: after losing sight of the target, commit to one side and
+## circle the cover instead of waiting behind it. Off for training/benchmarks.
+@export var scripted_flank_enabled := false
+@export var flank_after_hidden_seconds := 1.0
 
 @onready var health: Health = get_node(health_path)
 @onready var weapon: RaycastWeapon = get_node(weapon_path)
@@ -55,6 +62,8 @@ var _strafe_flip_timer := 0.0
 var _adaptive_profile_index := 1
 var _last_skill_trend := "stable"
 var _skill_trend_streak := 0
+var _scripted_spread_degrees := 0.0
+var _hidden_seconds := 0.0
 
 const PROFILE_SETTINGS := {
 	"easy": {
@@ -65,6 +74,7 @@ const PROFILE_SETTINGS := {
 		"aggression": 0.65,
 		"shot_alignment_threshold": 0.55,
 		"reaction_delay": 0.55,
+		"aim_spread_degrees": 4.0,
 	},
 	"medium": {
 		"preferred_distance": 7.0,
@@ -74,6 +84,7 @@ const PROFILE_SETTINGS := {
 		"aggression": 1.0,
 		"shot_alignment_threshold": 0.35,
 		"reaction_delay": 0.36,
+		"aim_spread_degrees": 2.6,
 	},
 	"hard": {
 		"preferred_distance": 6.0,
@@ -83,6 +94,7 @@ const PROFILE_SETTINGS := {
 		"aggression": 1.25,
 		"shot_alignment_threshold": 0.2,
 		"reaction_delay": 0.22,
+		"aim_spread_degrees": 1.6,
 	},
 }
 const ADAPTIVE_PROFILE_ORDER := ["easy", "medium", "hard"]
@@ -147,6 +159,7 @@ func reset_for_round() -> void:
 	_cooldown_block_suppressed = false
 	_strafe_direction = 1.0
 	_strafe_flip_timer = 0.0
+	_hidden_seconds = 0.0
 	if ai_controller != null and ai_controller.has_method("on_round_reset"):
 		ai_controller.on_round_reset()
 
@@ -189,6 +202,13 @@ func get_active_model_difficulty_profile() -> String:
 	if model_difficulty_profile != "adaptive":
 		return model_difficulty_profile
 	return ADAPTIVE_PROFILE_ORDER[_adaptive_profile_index]
+
+
+func reset_adaptive_difficulty() -> void:
+	# A new match starts the adaptive enemy back at medium.
+	_adaptive_profile_index = 1
+	_last_skill_trend = "stable"
+	_skill_trend_streak = 0
 
 
 func set_adaptive_skill_trend(trend: String) -> void:
@@ -291,8 +311,10 @@ func _apply_scripted_fallback(delta: float) -> void:
 	elif distance < desired_stopping:
 		forward_direction = -to_target.normalized()
 
+	_hidden_seconds = 0.0 if _has_line_of_sight_this_tick else _hidden_seconds + delta
+	var flanking := scripted_flank_enabled and _hidden_seconds >= flank_after_hidden_seconds
 	_strafe_flip_timer -= delta
-	if _strafe_flip_timer <= 0.0:
+	if _strafe_flip_timer <= 0.0 and not flanking:
 		_strafe_direction *= -1.0
 		_strafe_flip_timer = randf_range(0.35, 1.15)
 
@@ -300,6 +322,10 @@ func _apply_scripted_fallback(delta: float) -> void:
 	var strafe_direction := to_target_horizontal.cross(Vector3.UP).normalized() * _strafe_direction
 	var strafe_strength: float = float(profile["strafe_strength"])
 	var aggression: float = float(profile["aggression"])
+	if flanking:
+		# Slide along the cover toward its end, still closing distance.
+		strafe_strength = 1.0
+		forward_direction = to_target_horizontal * 0.5
 	var move_direction := (forward_direction * aggression) + (strafe_direction * strafe_strength)
 	move_direction = _apply_scripted_obstacle_avoidance(move_direction, strafe_direction)
 	_apply_world_movement(move_direction, delta)
@@ -307,7 +333,9 @@ func _apply_scripted_fallback(delta: float) -> void:
 	var threshold: float = float(profile["shot_alignment_threshold"])
 	var reaction_delay: float = float(profile["reaction_delay"])
 	if weapon.can_shoot() and _has_line_of_sight_this_tick:
+		_scripted_spread_degrees = float(profile.get("aim_spread_degrees", 0.0)) if scripted_aim_spread_enabled else 0.0
 		_try_shoot_at_target(threshold, reaction_delay)
+		_scripted_spread_degrees = 0.0
 
 
 func _apply_control_input(delta: float) -> void:
@@ -395,7 +423,8 @@ func shoot_at_target() -> void:
 
 
 func _apply_assisted_shot_spread(direction: Vector3) -> Vector3:
-	if model_assisted_shot_spread_degrees <= 0.0:
+	var spread_degrees := maxf(model_assisted_shot_spread_degrees, _scripted_spread_degrees)
+	if spread_degrees <= 0.0:
 		return direction
 	var normalized := direction.normalized()
 	var right := normalized.cross(Vector3.UP)
@@ -403,7 +432,7 @@ func _apply_assisted_shot_spread(direction: Vector3) -> Vector3:
 		right = Vector3.RIGHT
 	right = right.normalized()
 	var up := right.cross(normalized).normalized()
-	var spread_radius := tan(deg_to_rad(model_assisted_shot_spread_degrees))
+	var spread_radius := tan(deg_to_rad(spread_degrees))
 	var offset := (
 		right * randf_range(-spread_radius, spread_radius)
 		+ up * randf_range(-spread_radius, spread_radius)

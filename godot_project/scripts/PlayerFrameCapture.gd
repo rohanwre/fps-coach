@@ -14,6 +14,9 @@ var _capture_index := 0
 
 func _ready() -> void:
 	_apply_command_line_overrides()
+	if OS.has_feature("web"):
+		# Saving PNGs every few seconds is too slow in the browser.
+		enabled = false
 
 
 func request_capture(reason: String, round_index: int) -> void:

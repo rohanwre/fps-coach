@@ -22,7 +22,6 @@ coaching/dataset/
 builds/
 godot_project/.godot/
 godot_project/*.translation
-godot_project/export_presets.cfg
 godot_project/exports/
 godot_project/builds/
 godot_project/training/

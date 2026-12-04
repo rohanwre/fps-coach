@@ -17,11 +17,44 @@ class_name Game
 @export var adaptive_skill_window_rounds := 5
 @export var baseline_duration_seconds := 0.0
 @export var coaching_capture_interval_seconds := 2.0
+@export var match_ui_path: NodePath
+@export var rounds_to_win := 5
+@export var round_time_limit_seconds := 75.0
+## Hard cap so a match of drawn rounds still ends with a report.
+@export var max_rounds_per_match := 15
+@export var live_tip_cooldown_seconds := 4.0
+## Pause when the mouse is released (Esc / browser exit). Off for automated tests.
+@export var pause_when_mouse_released := true
 
 @onready var player: PlayerController = get_node(player_path)
 @onready var enemy: EnemyController = get_node(enemy_path)
 @onready var gameplay_logs: Node = get_node(gameplay_log_writer_path)
 @onready var player_frame_capture: Node = get_node_or_null(player_frame_capture_path)
+@onready var match_ui: MatchUI = get_node_or_null(match_ui_path)
+
+## Interactive (human) play: menu -> match of rounds -> coaching report.
+## Training runs (a Python trainer connected, or training CLI flags) skip all of it.
+enum MatchState { MENU, PLAYING, PAUSED, MATCH_OVER, TRAINING }
+
+var _state := MatchState.MENU
+var _coach := CoachingAgent.new()
+var _player_round_wins := 0
+var _enemy_round_wins := 0
+var _match_rounds: Array[Dictionary] = []
+var _match_enemy_hits := 0
+var _match_enemy_misses := 0
+var _match_macro_checks := 0
+var _match_danger_checks := 0
+var _match_early_damage_rounds: Array[int] = []
+var _match_difficulty_path: Array[String] = []
+var _round_elapsed_seconds := 0.0
+var _last_live_decision := ""
+var _live_tip_elapsed_seconds := 999.0
+var _capture_grace_seconds := 0.0
+var _demo_mode := false
+var _match_id := 0
+var _log_has_match := false
+var _web_time_scale := 1.0
 
 var _round_index := 0
 var _round_is_resetting := false
@@ -44,10 +77,334 @@ func _ready() -> void:
 	_connect_actor_signals("player", player, player.health, player.weapon)
 	_connect_actor_signals("enemy", enemy, enemy.health, enemy.weapon)
 	enemy.shot_blocked.connect(_on_enemy_shot_blocked)
+	if training_mode or match_ui == null:
+		_enter_training_mode()
+		return
+	match_ui.start_requested.connect(_on_start_requested)
+	match_ui.demo_requested.connect(_on_demo_requested)
+	match_ui.resume_requested.connect(_on_resume_requested)
+	match_ui.restart_requested.connect(_on_restart_requested)
+	match_ui.menu_requested.connect(_enter_menu)
+	match_ui.download_log_requested.connect(_on_download_log_requested)
+	_install_web_pointer_lock_helper()
+	_apply_web_url_options()
+	_enter_menu()
+	_watch_for_training_connection()
+
+
+# --- Interactive match flow --------------------------------------------------
+
+func _watch_for_training_connection() -> void:
+	# The RL Sync node connects to a Python trainer about one second after start.
+	# If it did, hand the scene back to training exactly as before.
+	await get_tree().create_timer(1.5, true).timeout
+	if _is_enemy_training_active() or player.is_model_controlled():
+		_enter_training_mode()
+
+
+func _enter_training_mode() -> void:
+	_state = MatchState.TRAINING
+	if match_ui != null:
+		match_ui.hide_all()
+	_set_actors_active(true)
 	_start_round()
 
 
+func _enter_menu() -> void:
+	_match_id += 1
+	_set_web_pointer_lock_wanted(false)
+	_state = MatchState.MENU
+	_set_actors_active(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	match_ui.show_menu()
+
+
+func _on_demo_requested(difficulty: String) -> void:
+	_demo_mode = true
+	player.scripted_profile = "hard"
+	player.scripted_shot_alignment_override = 0.998
+	_configure_enemy(difficulty)
+	_begin_match()
+
+
+func _on_start_requested(difficulty: String) -> void:
+	_demo_mode = false
+	player.scripted_profile = "human"
+	player.scripted_shot_alignment_override = 0.0
+	_configure_enemy(difficulty)
+	_begin_match()
+
+
+func _configure_enemy(difficulty: String) -> void:
+	enemy.scripted_profile = difficulty
+	enemy.scripted_aim_spread_enabled = true
+	# Only the enemy hunts. If both sides flank they chase each other around the
+	# wall; the human (or demo bot) holds or moves on their own.
+	enemy.scripted_flank_enabled = true
+	# Training keeps the scene's 50 damage; human duels use the player's 34 so
+	# both sides need three hits.
+	enemy.weapon.damage = player.weapon.damage
+	enemy.reset_adaptive_difficulty()
+
+
+func _on_restart_requested() -> void:
+	_begin_match()
+
+
+func _begin_match() -> void:
+	_match_id += 1
+	if OS.has_feature("web"):
+		Engine.time_scale = _web_time_scale
+	_player_round_wins = 0
+	_enemy_round_wins = 0
+	_match_rounds.clear()
+	_match_enemy_hits = 0
+	_match_enemy_misses = 0
+	_match_macro_checks = 0
+	_match_danger_checks = 0
+	_match_early_damage_rounds.clear()
+	_match_difficulty_path.clear()
+	_round_index = 0
+	_player_skill_history.clear()
+	# One log file per match; the first match reuses the file opened at startup.
+	if _log_has_match:
+		gameplay_logs.start_new_run()
+	_log_has_match = true
+	player.reset_for_round()
+	enemy.reset_for_round()
+	_state = MatchState.PLAYING
+	match_ui.show_hud(_demo_mode)
+	match_ui.set_score(_player_round_wins, _enemy_round_wins, rounds_to_win)
+	if not _demo_mode:
+		_capture_mouse()
+	_set_actors_active(true)
+	_start_round()
+
+
+func _on_resume_requested() -> void:
+	if _state != MatchState.PAUSED:
+		return
+	_state = MatchState.PLAYING
+	match_ui.show_hud(_demo_mode)
+	if not _demo_mode:
+		_capture_mouse()
+	_set_actors_active(true)
+
+
+func _pause_match() -> void:
+	_state = MatchState.PAUSED
+	_set_actors_active(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	match_ui.show_pause()
+
+
+func _capture_mouse() -> void:
+	_set_web_pointer_lock_wanted(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# Browsers grant pointer lock asynchronously; don't treat the gap as a pause.
+	_capture_grace_seconds = 0.6
+
+
+func _install_web_pointer_lock_helper() -> void:
+	# Browsers only grant pointer lock inside a real input event handler. Godot
+	# requests it a frame later, which some browsers refuse, so while the game
+	# wants the mouse (playing or paused) any click on the canvas locks it.
+	if not OS.has_feature("web"):
+		return
+	JavaScriptBridge.eval("""
+		(function () {
+			if (window.fpsCoachLockHelper) { return; }
+			window.fpsCoachLockHelper = true;
+			window.fpsCoachWantLock = false;
+			var canvas = document.getElementById('canvas');
+			canvas.addEventListener('mousedown', function () {
+				if (window.fpsCoachWantLock && document.pointerLockElement !== canvas) {
+					canvas.requestPointerLock();
+				}
+			});
+		})();
+	""", true)
+
+
+func _apply_web_url_options() -> void:
+	# ?timescale=4 speeds up the browser build (handy for recording the demo).
+	if not OS.has_feature("web"):
+		return
+	var query := str(JavaScriptBridge.eval("window.location.search", true))
+	for part in query.trim_prefix("?").split("&", false):
+		var pair := part.split("=", false, 1)
+		if pair.size() == 2 and pair[0] == "timescale" and pair[1].is_valid_float():
+			# Applied at match start: the RL Sync node resets time_scale during startup.
+			_web_time_scale = clampf(float(pair[1]), 0.25, 8.0)
+
+
+func _set_web_pointer_lock_wanted(wanted: bool) -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.fpsCoachWantLock = %s;" % ("true" if wanted else "false"), true)
+
+
+func _set_actors_active(active: bool) -> void:
+	var mode := Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
+	player.process_mode = mode
+	enemy.process_mode = mode
+
+
+var _web_stats_elapsed := 0.0
+
+
+func _publish_web_stats(delta: float) -> void:
+	# Lightweight diagnostics for the browser build (read window.fpsCoachStats).
+	_web_stats_elapsed += delta
+	if _web_stats_elapsed < 1.0:
+		return
+	_web_stats_elapsed = 0.0
+	JavaScriptBridge.eval("window.fpsCoachStats = {fps: %d, physics_tps: %d, time_scale: %.2f, round_elapsed: %.1f, msec: %d};" % [
+		Engine.get_frames_per_second(), Engine.physics_ticks_per_second, Engine.time_scale, _round_elapsed_seconds, Time.get_ticks_msec(),
+	], true)
+
+
+func _process(delta: float) -> void:
+	if OS.has_feature("web"):
+		_publish_web_stats(delta)
+	if _state != MatchState.PLAYING:
+		return
+	_capture_grace_seconds = maxf(_capture_grace_seconds - delta, 0.0)
+	# Esc (or the browser dropping pointer lock) pauses the match.
+	if pause_when_mouse_released and not _demo_mode and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and _capture_grace_seconds <= 0.0:
+		_pause_match()
+		return
+	_live_tip_elapsed_seconds += delta
+	if not _round_is_resetting:
+		_round_elapsed_seconds += delta
+		match_ui.set_round_info(_round_index, enemy.get_active_scripted_profile(), enemy.scripted_profile == "adaptive", maxf(round_time_limit_seconds - _round_elapsed_seconds, 0.0))
+		if round_time_limit_seconds > 0.0 and _round_elapsed_seconds >= round_time_limit_seconds:
+			_end_round_draw()
+
+
+func _end_round_draw() -> void:
+	_round_is_resetting = true
+	gameplay_logs.log_event("round_ended", {
+		"round_index": _round_index,
+		"dead_actor_id": "",
+		"killer_id": "",
+		"end_reason": "timeout",
+		"enemy_position": _vec3_to_dict(enemy.global_position),
+		"player_position": _vec3_to_dict(player.global_position),
+	})
+	_record_player_skill_round("", "", "timeout")
+	match_ui.show_round_result("Time! Round drawn", Color(0.85, 0.85, 0.85))
+	var match_id := _match_id
+	await get_tree().create_timer(round_reset_delay_seconds).timeout
+	if match_id == _match_id:
+		_advance_interactive_match()
+
+
+func _handle_interactive_round_end(killer_id: String, dead_actor_id: String) -> void:
+	if dead_actor_id == "enemy":
+		_player_round_wins += 1
+		match_ui.show_round_result("Round won", Color(0.35, 0.85, 1.0))
+	elif dead_actor_id == "player":
+		_enemy_round_wins += 1
+		match_ui.show_round_result("Round lost", Color(1.0, 0.4, 0.35))
+	match_ui.set_score(_player_round_wins, _enemy_round_wins, rounds_to_win)
+	var match_id := _match_id
+	await get_tree().create_timer(round_reset_delay_seconds).timeout
+	if match_id == _match_id:
+		_advance_interactive_match()
+
+
+func _advance_interactive_match() -> void:
+	if _state == MatchState.MENU or _state == MatchState.MATCH_OVER:
+		return
+	if (
+		_player_round_wins >= rounds_to_win
+		or _enemy_round_wins >= rounds_to_win
+		or _match_rounds.size() >= max_rounds_per_match
+	):
+		_finish_match()
+		return
+	_reset_round()
+
+
+func _finish_match() -> void:
+	_set_web_pointer_lock_wanted(false)
+	_state = MatchState.MATCH_OVER
+	_set_actors_active(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var stats := _build_match_stats()
+	var report := _coach.build_report(stats)
+	gameplay_logs.log_event("match_finished", {"stats": stats, "coaching": report})
+	match_ui.show_report(stats, report, OS.has_feature("web"), gameplay_logs.get_log_path())
+
+
+func _build_match_stats() -> Dictionary:
+	var hits := 0
+	var misses := 0
+	var damage_dealt := 0
+	var damage_taken := 0
+	var duration_total := 0.0
+	for entry in _match_rounds:
+		hits += int(entry["hits"])
+		misses += int(entry["misses"])
+		damage_dealt += int(entry["damage_dealt"])
+		damage_taken += int(entry["damage_taken"])
+		duration_total += float(entry["duration_sec"])
+	var shots := hits + misses
+	var enemy_shots := _match_enemy_hits + _match_enemy_misses
+	var decided := _player_round_wins + _enemy_round_wins
+	return {
+		"player_round_wins": _player_round_wins,
+		"enemy_round_wins": _enemy_round_wins,
+		"rounds_played": _match_rounds.size(),
+		"hit_rate": float(hits) / float(shots) if shots > 0 else 0.0,
+		"shots": shots,
+		"hits": hits,
+		"win_rate": float(_player_round_wins) / float(decided) if decided > 0 else 0.0,
+		"enemy_hit_rate": float(_match_enemy_hits) / float(enemy_shots) if enemy_shots > 0 else 0.0,
+		"damage_dealt": damage_dealt,
+		"damage_taken": damage_taken,
+		"damage_differential": damage_dealt - damage_taken,
+		"survival_time_sec": duration_total / float(_match_rounds.size()) if _match_rounds.size() > 0 else 0.0,
+		"danger_rate": float(_match_danger_checks) / float(_match_macro_checks) if _match_macro_checks > 0 else 0.0,
+		"early_damage_rounds": _match_early_damage_rounds.duplicate(),
+		"difficulty_path": _match_difficulty_path.duplicate(),
+		"enemy_profile": enemy.scripted_profile,
+	}
+
+
+func _maybe_show_live_tip(macro_state: Dictionary) -> void:
+	if _state != MatchState.PLAYING or _round_is_resetting:
+		return
+	_match_macro_checks += 1
+	if bool(macro_state.get("player_in_danger", false)):
+		_match_danger_checks += 1
+	var decision := CoachingAgent.recommend_macro_decision(macro_state)
+	var key := str(decision["decision"])
+	# Only interrupt the player for calls that change what they should do.
+	if not key in ["take_cover", "retreat", "push"]:
+		return
+	if key == _last_live_decision and _live_tip_elapsed_seconds < live_tip_cooldown_seconds * 2.0:
+		return
+	if _live_tip_elapsed_seconds < live_tip_cooldown_seconds:
+		return
+	_last_live_decision = key
+	_live_tip_elapsed_seconds = 0.0
+	match_ui.show_live_tip(key, str(decision["message"]))
+	gameplay_logs.log_event("live_coaching_tip", {"round_index": _round_index, "decision": key, "message": decision["message"]})
+
+
+func _on_download_log_requested() -> void:
+	var path: String = gameplay_logs.get_log_path()
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if OS.has_feature("web"):
+		JavaScriptBridge.download_buffer(bytes, path.get_file(), "application/x-ndjson")
+	else:
+		OS.shell_open(ProjectSettings.globalize_path(path.get_base_dir()))
+
+
 func _physics_process(delta: float) -> void:
+	if _state != MatchState.PLAYING and _state != MatchState.TRAINING:
+		return
 	_update_baseline_timer(delta)
 	_update_periodic_coaching_capture(delta)
 
@@ -78,6 +435,10 @@ func _start_round() -> void:
 	_current_player_misses = 0
 	_current_player_damage_dealt = 0
 	_current_player_damage_taken = 0
+	_round_elapsed_seconds = 0.0
+	_last_live_decision = ""
+	if _state == MatchState.PLAYING:
+		_match_difficulty_path.append(enemy.get_active_scripted_profile())
 
 	gameplay_logs.log_event("round_started", {
 		"round_index": _round_index,
@@ -103,6 +464,12 @@ func _on_actor_damaged(amount: int, source_id: String, remaining_health: int, ac
 	})
 	if actor_id == "player" and source_id == "enemy":
 		_current_player_damage_taken += amount
+		if (
+			_state == MatchState.PLAYING
+			and _round_elapsed_seconds < CoachingAgent.EARLY_DAMAGE_THRESHOLD_SEC
+			and not _match_early_damage_rounds.has(_round_index)
+		):
+			_match_early_damage_rounds.append(_round_index)
 	elif actor_id == "enemy" and source_id == "player":
 		_current_player_damage_dealt += amount
 	if actor_id == "player":
@@ -125,6 +492,10 @@ func _on_actor_died(source_id: String, actor_id: String, actor: Node3D) -> void:
 	_capture_player_frame("round_ended_%s" % actor_id)
 	_log_enemy_behavior_sample("round_ended")
 	_record_player_skill_round(source_id, actor_id, "")
+
+	if _state == MatchState.PLAYING or _state == MatchState.PAUSED:
+		_handle_interactive_round_end(source_id, actor_id)
+		return
 
 	if training_mode or _is_enemy_training_active():
 		_reset_round()
@@ -190,6 +561,8 @@ func _on_hit_landed(shooter_id: String, target_name: String, damage: int, hit_po
 	})
 	if shooter_id == "enemy" or target_name == enemy.name:
 		_log_enemy_behavior_sample("shot_hit")
+	if shooter_id == "enemy":
+		_match_enemy_hits += 1
 	if shooter_id == "player":
 		_current_player_hits += 1
 		_capture_player_frame("player_hit")
@@ -202,6 +575,7 @@ func _on_shot_missed(shooter_id: String, hit_position: Vector3) -> void:
 		"end_position": _vec3_to_dict(hit_position),
 	})
 	if shooter_id == "enemy":
+		_match_enemy_misses += 1
 		_log_enemy_behavior_sample("shot_missed")
 	elif shooter_id == "player":
 		_current_player_misses += 1
@@ -251,7 +625,9 @@ func _log_enemy_behavior_sample(reason: String) -> void:
 
 
 func _capture_player_frame(reason: String) -> void:
-	gameplay_logs.log_event("macro_state", _build_macro_state(reason))
+	var macro_state := _build_macro_state(reason)
+	gameplay_logs.log_event("macro_state", macro_state)
+	_maybe_show_live_tip(macro_state)
 	if player_frame_capture != null:
 		player_frame_capture.request_capture(reason, _round_index)
 
@@ -320,6 +696,7 @@ func _record_player_skill_round(killer_id: String, dead_actor_id: String, end_re
 		"end_reason": end_reason,
 	}
 	_player_skill_history.append(entry)
+	_match_rounds.append(entry)
 	while _player_skill_history.size() > adaptive_skill_window_rounds:
 		_player_skill_history.pop_front()
 

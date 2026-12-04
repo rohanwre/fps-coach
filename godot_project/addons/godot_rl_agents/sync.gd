@@ -366,6 +366,9 @@ func _send_env_info():
 
 
 func connect_to_server():
+	if OS.has_feature("web"):
+		# Browsers cannot open TCP sockets; the poll loop below would never exit.
+		return false
 	print("Waiting for one second to allow server to start")
 	OS.delay_msec(1000)
 	print("trying to connect to server")

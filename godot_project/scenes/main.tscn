@@ -1,4 +1,4 @@
-[gd_scene load_steps=35 format=3]
+[gd_scene load_steps=37 format=3]
 
 [ext_resource type="Script" path="res://scripts/Game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/GameplayLogWriter.gd" id="2_logger"]
@@ -11,6 +11,15 @@
 [ext_resource type="Script" path="res://scripts/PlayerFrameCapture.gd" id="9_frame_capture"]
 [ext_resource type="Script" path="res://scripts/CombatHUD.gd" id="10_combat_hud"]
 [ext_resource type="Script" path="res://scripts/PlayerAIController3D.gd" id="11_player_ai"]
+[ext_resource type="Script" path="res://scripts/MatchUI.gd" id="12_match_ui"]
+
+[sub_resource type="Environment" id="Env_main"]
+background_mode = 1
+background_color = Color(0.46, 0.6, 0.76, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.78, 0.82, 0.92, 1)
+ambient_light_energy = 0.6
+tonemap_mode = 2
 
 [sub_resource type="BoxShape3D" id="BoxShape_floor"]
 size = Vector3(24, 1, 24)
@@ -60,7 +69,8 @@ height = 1.4
 material = SubResource("Mat_enemy")
 
 [sub_resource type="StandardMaterial3D" id="Mat_player_gun"]
-albedo_color = Color(0.08, 0.09, 0.1, 1)
+albedo_color = Color(0.2, 0.21, 0.24, 1)
+roughness = 0.7
 
 [sub_resource type="StandardMaterial3D" id="Mat_enemy_gun"]
 albedo_color = Color(0.12, 0.02, 0.02, 1)
@@ -76,7 +86,7 @@ emission_enabled = true
 emission = Color(1, 0.05, 0.02, 1)
 
 [sub_resource type="BoxMesh" id="Mesh_gun"]
-size = Vector3(0.12, 0.1, 0.55)
+size = Vector3(0.07, 0.08, 0.3)
 
 [sub_resource type="BoxMesh" id="Mesh_flash"]
 size = Vector3(0.18, 0.18, 0.18)
@@ -104,6 +114,7 @@ player_path = NodePath("Player")
 enemy_path = NodePath("Enemy")
 gameplay_log_writer_path = NodePath("GameplayLogWriter")
 player_frame_capture_path = NodePath("PlayerFrameCapture")
+match_ui_path = NodePath("MatchUI")
 
 [node name="GameplayLogWriter" type="Node" parent="."]
 script = ExtResource("2_logger")
@@ -111,6 +122,9 @@ script = ExtResource("2_logger")
 [node name="PlayerFrameCapture" type="Node" parent="."]
 script = ExtResource("9_frame_capture")
 gameplay_log_writer_path = NodePath("../GameplayLogWriter")
+
+[node name="MatchUI" type="CanvasLayer" parent="."]
+script = ExtResource("12_match_ui")
 
 [node name="CombatHUD" type="CanvasLayer" parent="."]
 layer = 120
@@ -214,10 +228,12 @@ action_repeat = 4
 speed_up = 1.0
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_main")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.707107, -0.353553, 0.612372, 0, 0.866025, 0.5, -0.707107, -0.353553, 0.612372, 0, 8, 0)
-light_energy = 2.0
+light_energy = 1.4
+shadow_enabled = true
 
 [node name="Arena" type="Node3D" parent="."]
 
@@ -338,7 +354,7 @@ game_path = NodePath("../..")
 max_episode_steps = 900
 
 [node name="GunMesh" type="MeshInstance3D" parent="Player/Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28, -0.22, -0.45)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, -0.2, -0.5)
 mesh = SubResource("Mesh_gun")
 surface_material_override/0 = SubResource("Mat_player_gun")
 
