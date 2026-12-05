@@ -55,6 +55,7 @@ var _demo_mode := false
 var _match_id := 0
 var _log_has_match := false
 var _web_time_scale := 1.0
+var _autostart_demo := false
 
 var _round_index := 0
 var _round_is_resetting := false
@@ -100,6 +101,10 @@ func _watch_for_training_connection() -> void:
 	await get_tree().create_timer(1.5, true).timeout
 	if _is_enemy_training_active() or player.is_model_controlled():
 		_enter_training_mode()
+	elif _autostart_demo and _state == MatchState.MENU:
+		# ?demo in the URL: skip the menu and start the AI demo right away. Waiting
+		# until here lets the RL Sync node finish its startup first.
+		_on_demo_requested("adaptive")
 
 
 func _enter_training_mode() -> void:
@@ -227,12 +232,15 @@ func _install_web_pointer_lock_helper() -> void:
 
 
 func _apply_web_url_options() -> void:
-	# ?timescale=4 speeds up the browser build (handy for recording the demo).
+	# ?demo starts the AI demo without the menu; ?timescale=4 speeds up the
+	# browser build (handy for recording the demo).
 	if not OS.has_feature("web"):
 		return
 	var query := str(JavaScriptBridge.eval("window.location.search", true))
 	for part in query.trim_prefix("?").split("&", false):
 		var pair := part.split("=", false, 1)
+		if pair.size() >= 1 and pair[0] == "demo":
+			_autostart_demo = true
 		if pair.size() == 2 and pair[0] == "timescale" and pair[1].is_valid_float():
 			# Applied at match start: the RL Sync node resets time_scale during startup.
 			_web_time_scale = clampf(float(pair[1]), 0.25, 8.0)

@@ -1,6 +1,6 @@
 # Adaptive FPS Coach
 
-**[▶ Play it in your browser](https://rohanwre.github.io/fps-coach/)** · no install, works in desktop Chrome, Edge, and Firefox
+**[▶ Play it in your browser](https://rohanwre.github.io/fps-coach/)** · **[Watch the AI demo](https://rohanwre.github.io/fps-coach/?demo)** · no install, works in desktop Chrome, Edge, and Firefox
 
 An FPS duel against an AI opponent that adapts to your skill, with a coaching
 agent that reads the fight and tells you how to improve, live during each round
