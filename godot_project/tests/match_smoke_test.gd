@@ -52,6 +52,7 @@ func _play_match(bot_profile: String) -> void:
 	var scene: Node = load("res://scenes/main.tscn").instantiate()
 	scene.pause_when_mouse_released = false
 	scene.round_reset_delay_seconds = 0.2
+	scene.match_round_reset_delay_seconds = 0.2
 	root.add_child(scene)
 	await process_frame
 	Engine.time_scale = 4.0

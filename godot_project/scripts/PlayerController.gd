@@ -90,17 +90,21 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if health.is_dead:
+	# Only a human-controlled player reads the mouse; in the demo the bot aims.
+	if health.is_dead or scripted_profile != "human" or is_model_controlled():
 		return
 
 	if event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 
-	if event is InputEventMouseButton and event.pressed:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		# The click that grabs the mouse shouldn't also fire a shot.
+		if event is InputEventMouseButton and event.pressed and process_mode != Node.PROCESS_MODE_DISABLED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
 
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and event is InputEventMouseMotion:
+	if event is InputEventMouseMotion:
 		_rotate_view(event.relative)
 
 	if event.is_action_pressed("shoot"):
@@ -268,6 +272,11 @@ func _apply_movement(delta: float) -> void:
 	# In Godot, -Z is forward for a 3D node.
 	var wish_direction := (global_basis.x * input_vector.x) + (-global_basis.z * input_vector.y)
 	_apply_world_movement(wish_direction, delta)
+
+	# Hold to keep firing at the weapon's rate (the click itself fires at once
+	# in _unhandled_input).
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("shoot") and weapon.can_shoot():
+		_shoot()
 
 
 func _apply_world_movement(wish_direction: Vector3, delta: float) -> void:

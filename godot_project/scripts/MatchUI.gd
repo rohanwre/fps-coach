@@ -46,6 +46,11 @@ var _report_body: VBoxContainer
 var _tip_tween: Tween
 var _banner_tween: Tween
 var _demo_bar: HBoxContainer
+var _tip_decision := ""
+var _hit_marker: Control
+var _hit_marker_tween: Tween
+var _damage_flash: ColorRect
+var _damage_flash_tween: Tween
 
 
 func _ready() -> void:
@@ -97,25 +102,63 @@ func set_round_info(round_index: int, enemy_profile: String, adaptive: bool, sec
 	_round_label.text = "Round %d   ·   Enemy: %s   ·   %ds" % [round_index, enemy_text, ceili(seconds_left)]
 
 
-func show_live_tip(decision: String, message: String) -> void:
+func show_live_tip(decision: String, message: String, hold_seconds := 5.0) -> void:
+	# Repeating the call that is already on screen only extends it, so the panel
+	# doesn't blink out and fade back in.
+	var already_showing := _tip_panel.visible and _tip_decision == decision
+	_tip_decision = decision
 	_tip_title.text = "COACH  ·  %s" % TIP_TITLES.get(decision, decision.to_upper())
 	_tip_text.text = message
 	if _tip_tween != null:
 		_tip_tween.kill()
-	_tip_panel.modulate.a = 0.0
 	_tip_panel.visible = true
 	_tip_tween = create_tween()
-	_tip_tween.tween_property(_tip_panel, "modulate:a", 1.0, 0.15)
-	_tip_tween.tween_interval(2.8)
-	_tip_tween.tween_property(_tip_panel, "modulate:a", 0.0, 0.4)
-	_tip_tween.tween_callback(func(): _tip_panel.visible = false)
+	if already_showing:
+		_tip_panel.modulate.a = 1.0
+	else:
+		_tip_panel.modulate.a = 0.0
+		_tip_tween.tween_property(_tip_panel, "modulate:a", 1.0, 0.15)
+	_tip_tween.tween_interval(hold_seconds)
+	_tip_tween.tween_property(_tip_panel, "modulate:a", 0.0, 0.5)
+	_tip_tween.tween_callback(_clear_tip_state)
+
+
+func clear_live_tip() -> void:
+	if _tip_tween != null:
+		_tip_tween.kill()
+	_clear_tip_state()
+
+
+func _clear_tip_state() -> void:
+	_tip_panel.visible = false
+	_tip_decision = ""
+
+
+func show_hit_marker(kill: bool) -> void:
+	_hit_marker.modulate = Color(1.0, 0.3, 0.25) if kill else Color.WHITE
+	_hit_marker.scale = Vector2.ONE * (1.35 if kill else 1.0)
+	_hit_marker.visible = true
+	if _hit_marker_tween != null:
+		_hit_marker_tween.kill()
+	_hit_marker_tween = create_tween()
+	_hit_marker_tween.tween_interval(0.12 if not kill else 0.35)
+	_hit_marker_tween.tween_property(_hit_marker, "modulate:a", 0.0, 0.15)
+	_hit_marker_tween.tween_callback(func(): _hit_marker.visible = false)
+
+
+func show_damage_flash() -> void:
+	if _damage_flash_tween != null:
+		_damage_flash_tween.kill()
+	_damage_flash.visible = true
+	_damage_flash.color.a = 0.2
+	_damage_flash_tween = create_tween()
+	_damage_flash_tween.tween_property(_damage_flash, "color:a", 0.0, 0.45)
+	_damage_flash_tween.tween_callback(func(): _damage_flash.visible = false)
 
 
 func show_round_result(text: String, color: Color) -> void:
-	# Advice about a fight that just ended is noise; clear it with the banner.
-	if _tip_tween != null:
-		_tip_tween.kill()
-	_tip_panel.visible = false
+	# The live tip stays up through the banner so it can still be read; Game.gd
+	# clears it when the next round starts.
 	_banner.text = text
 	_banner.add_theme_color_override("font_color", color)
 	if _banner_tween != null:
@@ -123,7 +166,7 @@ func show_round_result(text: String, color: Color) -> void:
 	_banner.modulate.a = 1.0
 	_banner.visible = true
 	_banner_tween = create_tween()
-	_banner_tween.tween_interval(0.9)
+	_banner_tween.tween_interval(1.8)
 	_banner_tween.tween_property(_banner, "modulate:a", 0.0, 0.3)
 	_banner_tween.tween_callback(func(): _banner.visible = false)
 
@@ -221,6 +264,30 @@ func _build_hud() -> void:
 	_round_label.add_theme_constant_override("outline_size", 4)
 	_round_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	top.add_child(_round_label)
+
+	_damage_flash = ColorRect.new()
+	_damage_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_damage_flash.color = Color(0.85, 0.05, 0.05, 0.0)
+	_damage_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_damage_flash.visible = false
+	_hud.add_child(_damage_flash)
+	_hud.move_child(_damage_flash, 0)  # under the score and tip text
+
+	# Hit marker: four short diagonal strokes around the crosshair.
+	_hit_marker = Control.new()
+	_hit_marker.set_anchors_preset(Control.PRESET_CENTER)
+	_hit_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hit_marker.visible = false
+	_hud.add_child(_hit_marker)
+	for corner in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		var stroke := ColorRect.new()
+		stroke.size = Vector2(9, 2.5)
+		stroke.pivot_offset = Vector2(0, 1.25)
+		stroke.position = corner * 6.0 - Vector2(0, 1.25)
+		stroke.rotation = corner.angle()
+		stroke.color = Color.WHITE
+		stroke.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hit_marker.add_child(stroke)
 
 	_banner = _label("", 44, Color.WHITE)
 	_banner.set_anchors_preset(Control.PRESET_CENTER)

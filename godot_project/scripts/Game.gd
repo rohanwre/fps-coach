@@ -12,6 +12,9 @@ class_name Game
 @export var gameplay_log_writer_path: NodePath
 @export var player_frame_capture_path: NodePath
 @export var round_reset_delay_seconds := 1.25
+## Pause between rounds in a played match: long enough to read the result
+## banner and the coach's last callout before the next round starts.
+@export var match_round_reset_delay_seconds := 2.5
 @export var training_mode := false
 @export var behavior_sample_interval_frames := 10
 @export var adaptive_skill_window_rounds := 5
@@ -22,7 +25,7 @@ class_name Game
 @export var round_time_limit_seconds := 75.0
 ## Hard cap so a match of drawn rounds still ends with a report.
 @export var max_rounds_per_match := 15
-@export var live_tip_cooldown_seconds := 4.0
+@export var live_tip_cooldown_seconds := 5.0
 ## Pause when the mouse is released (Esc / browser exit). Off for automated tests.
 @export var pause_when_mouse_released := true
 
@@ -160,6 +163,7 @@ func _begin_match() -> void:
 	_match_id += 1
 	if OS.has_feature("web"):
 		Engine.time_scale = _web_time_scale
+	_match_physics_rate_to_display()
 	_player_round_wins = 0
 	_enemy_round_wins = 0
 	_match_rounds.clear()
@@ -210,6 +214,20 @@ func _capture_mouse() -> void:
 	_capture_grace_seconds = 0.6
 
 
+func _match_physics_rate_to_display() -> void:
+	# At 60 physics ticks a 120-240 Hz screen shows the same position for several
+	# frames and then jumps, which reads as stutter when moving. Ticking once per
+	# displayed frame keeps movement smooth. Training never reaches this.
+	var refresh_hz := 0.0
+	if OS.has_feature("web"):
+		refresh_hz = float(JavaScriptBridge.eval("window.fpsCoachRefresh || 0", true))
+	elif DisplayServer.get_name() != "headless":
+		refresh_hz = DisplayServer.screen_get_refresh_rate()
+	if refresh_hz < 30.0:
+		return
+	Engine.physics_ticks_per_second = clampi(roundi(refresh_hz), 60, 240)
+
+
 func _install_web_pointer_lock_helper() -> void:
 	# Browsers only grant pointer lock inside a real input event handler. Godot
 	# requests it a frame later, which some browsers refuse, so while the game
@@ -221,6 +239,19 @@ func _install_web_pointer_lock_helper() -> void:
 			if (window.fpsCoachLockHelper) { return; }
 			window.fpsCoachLockHelper = true;
 			window.fpsCoachWantLock = false;
+			// Measure the display refresh rate (median frame interval).
+			window.fpsCoachRefresh = 0;
+			var stamps = [];
+			function sample(t) {
+				stamps.push(t);
+				if (stamps.length < 90) { requestAnimationFrame(sample); return; }
+				var gaps = [];
+				for (var i = 1; i < stamps.length; i++) { gaps.push(stamps[i] - stamps[i - 1]); }
+				gaps.sort(function (a, b) { return a - b; });
+				var median = gaps[Math.floor(gaps.length / 2)];
+				if (median > 0) { window.fpsCoachRefresh = 1000 / median; }
+			}
+			requestAnimationFrame(sample);
 			var canvas = document.getElementById('canvas');
 			canvas.addEventListener('mousedown', function () {
 				if (window.fpsCoachWantLock && document.pointerLockElement !== canvas) {
@@ -302,7 +333,7 @@ func _end_round_draw() -> void:
 	_record_player_skill_round("", "", "timeout")
 	match_ui.show_round_result("Time! Round drawn", Color(0.85, 0.85, 0.85))
 	var match_id := _match_id
-	await get_tree().create_timer(round_reset_delay_seconds).timeout
+	await get_tree().create_timer(match_round_reset_delay_seconds).timeout
 	if match_id == _match_id:
 		_advance_interactive_match()
 
@@ -316,7 +347,7 @@ func _handle_interactive_round_end(killer_id: String, dead_actor_id: String) -> 
 		match_ui.show_round_result("Round lost", Color(1.0, 0.4, 0.35))
 	match_ui.set_score(_player_round_wins, _enemy_round_wins, rounds_to_win)
 	var match_id := _match_id
-	await get_tree().create_timer(round_reset_delay_seconds).timeout
+	await get_tree().create_timer(match_round_reset_delay_seconds).timeout
 	if match_id == _match_id:
 		_advance_interactive_match()
 
@@ -420,7 +451,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if _round_is_resetting or player.health.is_dead or enemy.health.is_dead:
 		return
-	if Engine.get_physics_frames() % behavior_sample_interval_frames != 0:
+	# Keep the sample rate the same in game seconds when the tick rate changes.
+	var interval := maxi(1, roundi(behavior_sample_interval_frames * Engine.physics_ticks_per_second / 60.0))
+	if Engine.get_physics_frames() % interval != 0:
 		return
 
 	_capture_line_of_sight_transition()
@@ -445,6 +478,11 @@ func _start_round() -> void:
 	_current_player_damage_taken = 0
 	_round_elapsed_seconds = 0.0
 	_last_live_decision = ""
+	_live_tip_elapsed_seconds = 999.0
+	if match_ui != null and _state == MatchState.PLAYING:
+		match_ui.clear_live_tip()
+		# The browser's refresh-rate measurement may finish after the first round starts.
+		_match_physics_rate_to_display()
 	if _state == MatchState.PLAYING:
 		_match_difficulty_path.append(enemy.get_active_scripted_profile())
 
@@ -472,6 +510,8 @@ func _on_actor_damaged(amount: int, source_id: String, remaining_health: int, ac
 	})
 	if actor_id == "player" and source_id == "enemy":
 		_current_player_damage_taken += amount
+		if _state == MatchState.PLAYING:
+			match_ui.show_damage_flash()
 		if (
 			_state == MatchState.PLAYING
 			and _round_elapsed_seconds < CoachingAgent.EARLY_DAMAGE_THRESHOLD_SEC
@@ -573,6 +613,8 @@ func _on_hit_landed(shooter_id: String, target_name: String, damage: int, hit_po
 		_match_enemy_hits += 1
 	if shooter_id == "player":
 		_current_player_hits += 1
+		if _state == MatchState.PLAYING:
+			match_ui.show_hit_marker(enemy.health.is_dead)
 		_capture_player_frame("player_hit")
 
 
