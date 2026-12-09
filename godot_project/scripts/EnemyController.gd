@@ -160,6 +160,8 @@ func reset_for_round() -> void:
 	_strafe_direction = 1.0
 	_strafe_flip_timer = 0.0
 	_hidden_seconds = 0.0
+	# Teleported back to spawn: don't interpolate across the map.
+	reset_physics_interpolation()
 	if ai_controller != null and ai_controller.has_method("on_round_reset"):
 		ai_controller.on_round_reset()
 

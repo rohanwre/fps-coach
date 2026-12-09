@@ -42,6 +42,22 @@ a bot plays your side.
 | Offline coaching agent | Python: event windows, TF-IDF retrieval, optional OpenAI-compatible VLM |
 | Tests | Python `unittest` (57 tests), headless Godot match smoke test |
 
+### Performance in the browser
+
+An earlier build froze for 100-250 ms about once a second during fights.
+Profiling in Chrome (frame-time capture through the DevTools protocol, then
+switching systems off one at a time) traced it to the shot effects: every shot
+built a new tracer mesh and material, and on integrated graphics each one
+stalled the driver. Shot effects are now pooled and their shaders are compiled
+behind the start menu. Physics runs at a fixed 60 Hz with interpolation, so
+movement stays smooth on 60-240 Hz screens. The mouse turns the camera
+directly, and pointer lock asks for raw input. Result on an Intel iGPU laptop
+at 180 Hz: no frames over 100 ms (previously 10-18 per 15 s) and a
+99th-percentile frame time of 17 ms.
+
+URL options: `?demo` starts the AI demo, `?quality=low` drops shadows and fog
+for slow machines, and `?quality=high` adds bloom.
+
 The coaching logic exists twice on purpose: `coaching/agent_workflow.py` for
 offline analysis, and `godot_project/scripts/CoachingAgent.gd`, a port of it
 that runs in the browser where Python can't. Both use the same thresholds,

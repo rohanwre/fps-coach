@@ -5,7 +5,8 @@ class_name RaycastWeapon
 ##
 ## This script does not spawn bullets. It casts one ray from an origin in a
 ## direction, applies damage to a hit Health component, and emits gameplay-log
-## friendly signals that the Game node can log.
+## friendly signals that the Game node can log. The look of a shot (tracer,
+## muzzle flash, impact, sound) lives in ShotEffects.
 
 signal shot_fired(shooter_id: String, origin: Vector3, direction: Vector3)
 signal hit_landed(shooter_id: String, target_name: String, damage: int, hit_position: Vector3)
@@ -19,21 +20,27 @@ signal shot_missed(shooter_id: String, hit_position: Vector3)
 @export var muzzle_flash_path: NodePath = NodePath("MuzzleFlash")
 @export var tracer_color := Color(1.0, 0.9, 0.25, 1.0)
 @export var tracer_lifetime_seconds := 0.06
+## Play the shot sound as a 3D sound at the muzzle (the enemy's gun) instead
+## of a flat 2D sound (your own gun).
+@export var positional_sound := true
 
 @onready var muzzle: Node3D = get_node_or_null(muzzle_path)
 @onready var muzzle_flash: Node3D = get_node_or_null(muzzle_flash_path)
 
+var effects: ShotEffects
 var _cooldown_remaining := 0.0
-var _flash_remaining := 0.0
+
+
+func _ready() -> void:
+	effects = ShotEffects.new()
+	effects.name = "ShotEffects"
+	effects.configure(tracer_color, tracer_lifetime_seconds, muzzle_flash, positional_sound)
+	add_child(effects)
 
 
 func _physics_process(delta: float) -> void:
 	# Cooldowns are measured in simulation time, not wall-clock time.
 	_cooldown_remaining = max(_cooldown_remaining - delta, 0.0)
-	_flash_remaining = max(_flash_remaining - delta, 0.0)
-
-	if muzzle_flash != null:
-		muzzle_flash.visible = _flash_remaining > 0.0
 
 
 func can_shoot() -> bool:
@@ -73,14 +80,15 @@ func shoot(origin: Vector3, direction: Vector3, excluded_body: CollisionObject3D
 	var result := get_world_3d().direct_space_state.intersect_ray(query)
 	if result.is_empty():
 		var end_position := origin + normalized_direction * max_range
-		_show_shot_visual(end_position)
+		_show_shot_visual(end_position, Vector3.ZERO, false)
 		shot_missed.emit(owner_id, end_position)
 		return true
 
 	var collider: Node = result.get("collider") as Node
 	var hit_position: Vector3 = result.get("position", origin + normalized_direction * max_range)
-	_show_shot_visual(hit_position)
+	var hit_normal: Vector3 = result.get("normal", -normalized_direction)
 	var health := _find_health(collider)
+	_show_shot_visual(hit_position, hit_normal, health != null)
 
 	if health != null:
 		health.apply_damage(damage, owner_id)
@@ -91,44 +99,12 @@ func shoot(origin: Vector3, direction: Vector3, excluded_body: CollisionObject3D
 	return true
 
 
-func _show_shot_visual(end_position: Vector3) -> void:
-	# Visual-only debugging. Damage, gameplay logs, and RL rewards still use the
-	# raycast above; this just makes the shot direction visible for a moment.
-	var start_position := global_position
-	if muzzle != null:
-		start_position = muzzle.global_position
-
-	_flash_remaining = 0.05
-	if muzzle_flash != null:
-		muzzle_flash.visible = true
-
-	_spawn_tracer(start_position, end_position)
-
-
-func _spawn_tracer(start_position: Vector3, end_position: Vector3) -> void:
-	var mesh := ImmediateMesh.new()
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = tracer_color
-	material.emission_enabled = true
-	material.emission = tracer_color
-
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES, material)
-	mesh.surface_add_vertex(start_position)
-	mesh.surface_add_vertex(end_position)
-	mesh.surface_end()
-
-	var tracer := MeshInstance3D.new()
-	tracer.name = "%sTracer" % owner_id.capitalize()
-	tracer.mesh = mesh
-
-	var root := get_tree().current_scene
-	if root == null:
-		root = get_tree().root
-	root.add_child(tracer)
-
-	var timer := get_tree().create_timer(tracer_lifetime_seconds)
-	timer.timeout.connect(Callable(tracer, "queue_free"))
+func _show_shot_visual(end_position: Vector3, hit_normal: Vector3, hit_actor: bool) -> void:
+	# Visual-only. Damage, gameplay logs, and RL rewards use the raycast above.
+	if effects == null:
+		return
+	var start_position := muzzle.global_position if muzzle != null else global_position
+	effects.play_shot(start_position, end_position, hit_normal, hit_actor)
 
 
 func _find_health(node: Node) -> Health:

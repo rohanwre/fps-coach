@@ -90,10 +90,23 @@ func _ready() -> void:
 	match_ui.restart_requested.connect(_on_restart_requested)
 	match_ui.menu_requested.connect(_enter_menu)
 	match_ui.download_log_requested.connect(_on_download_log_requested)
+	match_ui.sensitivity_changed.connect(func(scale: float) -> void: player.sensitivity_scale = scale)
+	player.sensitivity_scale = match_ui.get_sensitivity()
 	_install_web_pointer_lock_helper()
 	_apply_web_url_options()
 	_enter_menu()
+	_warm_up_effects()
 	_watch_for_training_connection()
+
+
+## Draws every shot effect once while the menu is up, so their shaders compile
+## now. In the browser a first-time shader compile stalls the game for a
+## noticeable moment, which would otherwise land on the first shot of a match.
+func _warm_up_effects() -> void:
+	var view := get_viewport().get_camera_3d()
+	for weapon in [player.weapon, enemy.weapon]:
+		if weapon.effects != null:
+			weapon.effects.warm_up(view)
 
 
 # --- Interactive match flow --------------------------------------------------
@@ -163,7 +176,6 @@ func _begin_match() -> void:
 	_match_id += 1
 	if OS.has_feature("web"):
 		Engine.time_scale = _web_time_scale
-	_match_physics_rate_to_display()
 	_player_round_wins = 0
 	_enemy_round_wins = 0
 	_match_rounds.clear()
@@ -214,20 +226,6 @@ func _capture_mouse() -> void:
 	_capture_grace_seconds = 0.6
 
 
-func _match_physics_rate_to_display() -> void:
-	# At 60 physics ticks a 120-240 Hz screen shows the same position for several
-	# frames and then jumps, which reads as stutter when moving. Ticking once per
-	# displayed frame keeps movement smooth. Training never reaches this.
-	var refresh_hz := 0.0
-	if OS.has_feature("web"):
-		refresh_hz = float(JavaScriptBridge.eval("window.fpsCoachRefresh || 0", true))
-	elif DisplayServer.get_name() != "headless":
-		refresh_hz = DisplayServer.screen_get_refresh_rate()
-	if refresh_hz < 30.0:
-		return
-	Engine.physics_ticks_per_second = clampi(roundi(refresh_hz), 60, 240)
-
-
 func _install_web_pointer_lock_helper() -> void:
 	# Browsers only grant pointer lock inside a real input event handler. Godot
 	# requests it a frame later, which some browsers refuse, so while the game
@@ -239,20 +237,22 @@ func _install_web_pointer_lock_helper() -> void:
 			if (window.fpsCoachLockHelper) { return; }
 			window.fpsCoachLockHelper = true;
 			window.fpsCoachWantLock = false;
-			// Measure the display refresh rate (median frame interval).
-			window.fpsCoachRefresh = 0;
-			var stamps = [];
-			function sample(t) {
-				stamps.push(t);
-				if (stamps.length < 90) { requestAnimationFrame(sample); return; }
-				var gaps = [];
-				for (var i = 1; i < stamps.length; i++) { gaps.push(stamps[i] - stamps[i - 1]); }
-				gaps.sort(function (a, b) { return a - b; });
-				var median = gaps[Math.floor(gaps.length / 2)];
-				if (median > 0) { window.fpsCoachRefresh = 1000 / median; }
-			}
-			requestAnimationFrame(sample);
 			var canvas = document.getElementById('canvas');
+			// Ask for raw mouse input: no OS pointer acceleration, and it avoids
+			// Chrome's occasional huge jumps in locked-pointer movement. Falls back
+			// to a normal lock where the browser doesn't support it.
+			var plainLock = canvas.requestPointerLock.bind(canvas);
+			canvas.requestPointerLock = function () {
+				try {
+					var request = plainLock({ unadjustedMovement: true });
+					if (request && request.catch) {
+						return request.catch(function () { return plainLock(); });
+					}
+					return request;
+				} catch (error) {
+					return plainLock();
+				}
+			};
 			canvas.addEventListener('mousedown', function () {
 				if (window.fpsCoachWantLock && document.pointerLockElement !== canvas) {
 					canvas.requestPointerLock();
@@ -275,6 +275,25 @@ func _apply_web_url_options() -> void:
 		if pair.size() == 2 and pair[0] == "timescale" and pair[1].is_valid_float():
 			# Applied at match start: the RL Sync node resets time_scale during startup.
 			_web_time_scale = clampf(float(pair[1]), 0.25, 8.0)
+		if pair.size() == 2 and pair[0] == "quality" and pair[1] == "low":
+			_apply_low_quality()
+		if pair.size() == 2 and pair[0] == "quality" and pair[1] == "high":
+			# Bloom on the light strips and tracers. Off by default: it costs
+			# about a third of the frame rate on integrated laptop graphics.
+			var world_environment := get_node_or_null("WorldEnvironment") as WorldEnvironment
+			if world_environment != null:
+				world_environment.environment.glow_enabled = true
+
+
+## ?quality=low: drops fog and shadows for slow integrated graphics.
+func _apply_low_quality() -> void:
+	var world_environment := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if world_environment != null:
+		world_environment.environment.glow_enabled = false
+		world_environment.environment.fog_enabled = false
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun != null:
+		sun.shadow_enabled = false
 
 
 func _set_web_pointer_lock_wanted(wanted: bool) -> void:
@@ -481,8 +500,6 @@ func _start_round() -> void:
 	_live_tip_elapsed_seconds = 999.0
 	if match_ui != null and _state == MatchState.PLAYING:
 		match_ui.clear_live_tip()
-		# The browser's refresh-rate measurement may finish after the first round starts.
-		_match_physics_rate_to_display()
 	if _state == MatchState.PLAYING:
 		_match_difficulty_path.append(enemy.get_active_scripted_profile())
 

@@ -10,6 +10,7 @@ signal resume_requested
 signal restart_requested
 signal menu_requested
 signal download_log_requested
+signal sensitivity_changed(scale: float)
 
 const ACCENT := Color(0.35, 0.85, 1.0)
 const PANEL_BG := Color(0.07, 0.08, 0.1, 0.94)
@@ -51,12 +52,24 @@ var _hit_marker: Control
 var _hit_marker_tween: Tween
 var _damage_flash: ColorRect
 var _damage_flash_tween: Tween
+var _sensitivity := 1.0
+var _sensitivity_sliders: Array[HSlider] = []
+var _sensitivity_labels: Array[Label] = []
+var _sfx_hit: AudioStreamPlayer
+var _sfx_kill: AudioStreamPlayer
+var _sfx_hurt: AudioStreamPlayer
+
+const SETTINGS_PATH := "user://settings.cfg"
 
 
 func _ready() -> void:
 	# Above CombatHUD (layer 120) so menus dim the health bars too.
 	layer = 130
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_load_settings()
+	_sfx_hit = _sound(Sfx.hit_tick(), -8.0)
+	_sfx_kill = _sound(Sfx.kill_chime(), -6.0)
+	_sfx_hurt = _sound(Sfx.hurt(), -4.0)
 	_build_hud()
 	_build_menu()
 	_build_pause()
@@ -134,7 +147,12 @@ func _clear_tip_state() -> void:
 	_tip_decision = ""
 
 
+func get_sensitivity() -> float:
+	return _sensitivity
+
+
 func show_hit_marker(kill: bool) -> void:
+	(_sfx_kill if kill else _sfx_hit).play()
 	_hit_marker.modulate = Color(1.0, 0.3, 0.25) if kill else Color.WHITE
 	_hit_marker.scale = Vector2.ONE * (1.35 if kill else 1.0)
 	_hit_marker.visible = true
@@ -147,6 +165,7 @@ func show_hit_marker(kill: bool) -> void:
 
 
 func show_damage_flash() -> void:
+	_sfx_hurt.play()
 	if _damage_flash_tween != null:
 		_damage_flash_tween.kill()
 	_damage_flash.visible = true
@@ -248,12 +267,19 @@ func _build_hud() -> void:
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hud)
 
+	var top_panel := _panel(Vector2(440, 0), Color(0.05, 0.06, 0.075, 0.62), Color(1, 1, 1, 0.06))
+	(top_panel.get_theme_stylebox("panel") as StyleBoxFlat).set_content_margin_all(8)
+	top_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	top_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	top_panel.offset_left = -220
+	top_panel.offset_right = 220
+	top_panel.offset_top = 16
+	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(top_panel)
 	var top := VBoxContainer.new()
-	top.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	top.position = Vector2(-260, 12)
-	top.custom_minimum_size = Vector2(520, 0)
+	top.add_theme_constant_override("separation", 0)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(top)
+	top_panel.add_child(top)
 	_score_label = _label("YOU  0   :   0  ENEMY", 26, Color.WHITE)
 	_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_score_label.add_theme_constant_override("outline_size", 6)
@@ -364,6 +390,7 @@ func _build_menu() -> void:
 	play.add_theme_font_size_override("font_size", 22)
 	box.add_child(play)
 	box.add_child(_button("Watch AI demo  ·  a bot plays as you, no mouse needed", func(): demo_requested.emit(DIFFICULTIES[_difficulty.selected][0])))
+	box.add_child(_sensitivity_row())
 	box.add_child(_label("WASD move   ·   Mouse aim   ·   Left click shoot   ·   Esc pause", 14, MUTED))
 
 
@@ -383,6 +410,7 @@ func _build_pause() -> void:
 	box.add_child(resume)
 	box.add_child(_button("Restart match", func(): restart_requested.emit()))
 	box.add_child(_button("Main menu", func(): menu_requested.emit()))
+	box.add_child(_sensitivity_row())
 
 
 func _overlay() -> Control:
@@ -477,3 +505,58 @@ func _action_item(item: Dictionary) -> PanelContainer:
 	box.add_child(_wrapped(str(item["tip"]), 18, Color.WHITE))
 	box.add_child(_wrapped("Why: " + str(item["signal_reason"]), 14, MUTED))
 	return card
+
+
+# --- Settings and sound --------------------------------------------------------
+
+## A labelled slider for mouse sensitivity. The menu and the pause screen each
+## get one; they stay in sync and the value is saved between visits.
+func _sensitivity_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.add_child(_label("Mouse sensitivity", 15, Color.WHITE))
+	var slider := HSlider.new()
+	slider.min_value = 0.2
+	slider.max_value = 3.0
+	slider.step = 0.05
+	slider.value = _sensitivity
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.custom_minimum_size = Vector2(160, 24)
+	slider.focus_mode = Control.FOCUS_NONE
+	row.add_child(slider)
+	var value_label := _label("%.2fx" % _sensitivity, 15, ACCENT)
+	value_label.custom_minimum_size = Vector2(52, 0)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(value_label)
+	_sensitivity_sliders.append(slider)
+	_sensitivity_labels.append(value_label)
+	slider.value_changed.connect(_on_sensitivity_changed)
+	return row
+
+
+func _on_sensitivity_changed(value: float) -> void:
+	_sensitivity = value
+	for slider in _sensitivity_sliders:
+		slider.set_value_no_signal(value)
+	for label in _sensitivity_labels:
+		label.text = "%.2fx" % value
+	sensitivity_changed.emit(value)
+	var config := ConfigFile.new()
+	config.load(SETTINGS_PATH)
+	config.set_value("input", "mouse_sensitivity", value)
+	config.save(SETTINGS_PATH)
+
+
+func _load_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(SETTINGS_PATH) == OK:
+		_sensitivity = clampf(float(config.get_value("input", "mouse_sensitivity", 1.0)), 0.2, 3.0)
+
+
+func _sound(stream: AudioStream, volume_db: float) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.stream = stream
+	player.volume_db = volume_db
+	add_child(player)
+	return player

@@ -1,4 +1,4 @@
-[gd_scene load_steps=37 format=3]
+[gd_scene load_steps=60 format=3]
 
 [ext_resource type="Script" path="res://scripts/Game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/GameplayLogWriter.gd" id="2_logger"]
@@ -12,20 +12,92 @@
 [ext_resource type="Script" path="res://scripts/CombatHUD.gd" id="10_combat_hud"]
 [ext_resource type="Script" path="res://scripts/PlayerAIController3D.gd" id="11_player_ai"]
 [ext_resource type="Script" path="res://scripts/MatchUI.gd" id="12_match_ui"]
+[ext_resource type="Shader" path="res://shaders/arena_grid.gdshader" id="13_grid"]
+[ext_resource type="Script" path="res://scripts/ViewModel.gd" id="14_view_model"]
+[ext_resource type="Script" path="res://scripts/Crosshair.gd" id="15_crosshair"]
+[ext_resource type="Script" path="res://scripts/ActorModel.gd" id="16_actor_model"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat_main"]
+sky_top_color = Color(0.2, 0.36, 0.62, 1)
+sky_horizon_color = Color(0.64, 0.71, 0.8, 1)
+sky_curve = 0.12
+ground_bottom_color = Color(0.1, 0.11, 0.13, 1)
+ground_horizon_color = Color(0.64, 0.71, 0.8, 1)
+sun_angle_max = 20.0
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("SkyMat_main")
+radiance_size = 1
 
 [sub_resource type="Environment" id="Env_main"]
-background_mode = 1
-background_color = Color(0.46, 0.6, 0.76, 1)
-ambient_light_source = 2
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
 ambient_light_color = Color(0.78, 0.82, 0.92, 1)
-ambient_light_energy = 0.6
-tonemap_mode = 2
+ambient_light_sky_contribution = 0.6
+ambient_light_energy = 1.35
+tonemap_mode = 3
+tonemap_white = 6.0
+glow_enabled = false
+glow_intensity = 0.4
+glow_strength = 0.9
+glow_bloom = 0.02
+glow_hdr_threshold = 1.2
+fog_enabled = true
+fog_light_color = Color(0.6, 0.67, 0.77, 1)
+fog_density = 0.006
+fog_sky_affect = 0.0
+
+[sub_resource type="ShaderMaterial" id="Mat_floor"]
+render_priority = 0
+shader = ExtResource("13_grid")
+shader_parameter/base_color = Color(0.13, 0.14, 0.16, 1)
+shader_parameter/line_color = Color(0.185, 0.198, 0.225, 1)
+shader_parameter/major_line_color = Color(0.27, 0.29, 0.33, 1)
+shader_parameter/cell = 1.0
+shader_parameter/major_every = 4.0
+shader_parameter/line_width = 0.018
+shader_parameter/roughness_value = 0.8
+shader_parameter/floor_shade = 0.0
+
+[sub_resource type="ShaderMaterial" id="Mat_wall"]
+render_priority = 0
+shader = ExtResource("13_grid")
+shader_parameter/base_color = Color(0.25, 0.265, 0.29, 1)
+shader_parameter/line_color = Color(0.3, 0.315, 0.345, 1)
+shader_parameter/major_line_color = Color(0.36, 0.38, 0.415, 1)
+shader_parameter/cell = 1.0
+shader_parameter/major_every = 4.0
+shader_parameter/line_width = 0.014
+shader_parameter/roughness_value = 0.9
+shader_parameter/floor_shade = 0.22
+
+[sub_resource type="ShaderMaterial" id="Mat_cover"]
+render_priority = 0
+shader = ExtResource("13_grid")
+shader_parameter/base_color = Color(0.15, 0.31, 0.33, 1)
+shader_parameter/line_color = Color(0.17, 0.35, 0.37, 1)
+shader_parameter/major_line_color = Color(0.24, 0.47, 0.49, 1)
+shader_parameter/cell = 0.5
+shader_parameter/major_every = 4.0
+shader_parameter/line_width = 0.012
+shader_parameter/roughness_value = 0.7
+shader_parameter/floor_shade = 0.2
+
+[sub_resource type="StandardMaterial3D" id="Mat_trim_wall"]
+shading_mode = 0
+albedo_color = Color(0.85, 1.05, 1.35, 1)
+
+[sub_resource type="StandardMaterial3D" id="Mat_trim_teal"]
+shading_mode = 0
+albedo_color = Color(0.35, 1.5, 1.8, 1)
+
+[sub_resource type="StandardMaterial3D" id="Mat_trim_orange"]
+shading_mode = 0
+albedo_color = Color(1.8, 0.9, 0.28, 1)
 
 [sub_resource type="BoxShape3D" id="BoxShape_floor"]
 size = Vector3(24, 1, 24)
-
-[sub_resource type="StandardMaterial3D" id="Mat_floor"]
-albedo_color = Color(0.18, 0.19, 0.2, 1)
 
 [sub_resource type="BoxMesh" id="Mesh_floor"]
 size = Vector3(24, 1, 24)
@@ -37,9 +109,6 @@ size = Vector3(24, 4, 1)
 [sub_resource type="BoxShape3D" id="BoxShape_wall_z"]
 size = Vector3(1, 4, 24)
 
-[sub_resource type="StandardMaterial3D" id="Mat_wall"]
-albedo_color = Color(0.32, 0.34, 0.36, 1)
-
 [sub_resource type="BoxMesh" id="Mesh_wall_x"]
 size = Vector3(24, 4, 1)
 material = SubResource("Mat_wall")
@@ -48,51 +117,21 @@ material = SubResource("Mat_wall")
 size = Vector3(1, 4, 24)
 material = SubResource("Mat_wall")
 
-[sub_resource type="CapsuleShape3D" id="CapsuleShape_agent"]
-radius = 0.35
-height = 1.4
+[sub_resource type="BoxMesh" id="Mesh_trim_x"]
+size = Vector3(23, 0.07, 0.04)
+material = SubResource("Mat_trim_wall")
 
-[sub_resource type="StandardMaterial3D" id="Mat_player"]
-albedo_color = Color(0.15, 0.45, 0.95, 1)
+[sub_resource type="BoxMesh" id="Mesh_trim_z"]
+size = Vector3(0.04, 0.07, 23)
+material = SubResource("Mat_trim_wall")
 
-[sub_resource type="StandardMaterial3D" id="Mat_enemy"]
-albedo_color = Color(0.95, 0.25, 0.2, 1)
+[sub_resource type="BoxMesh" id="Mesh_trim_cover_wall"]
+size = Vector3(1.24, 0.06, 7.04)
+material = SubResource("Mat_trim_teal")
 
-[sub_resource type="CapsuleMesh" id="Mesh_player"]
-radius = 0.35
-height = 1.4
-material = SubResource("Mat_player")
-
-[sub_resource type="CapsuleMesh" id="Mesh_enemy"]
-radius = 0.35
-height = 1.4
-material = SubResource("Mat_enemy")
-
-[sub_resource type="StandardMaterial3D" id="Mat_player_gun"]
-albedo_color = Color(0.2, 0.21, 0.24, 1)
-roughness = 0.7
-
-[sub_resource type="StandardMaterial3D" id="Mat_enemy_gun"]
-albedo_color = Color(0.12, 0.02, 0.02, 1)
-
-[sub_resource type="StandardMaterial3D" id="Mat_player_flash"]
-albedo_color = Color(1, 0.9, 0.2, 1)
-emission_enabled = true
-emission = Color(1, 0.75, 0.12, 1)
-
-[sub_resource type="StandardMaterial3D" id="Mat_enemy_flash"]
-albedo_color = Color(1, 0.15, 0.08, 1)
-emission_enabled = true
-emission = Color(1, 0.05, 0.02, 1)
-
-[sub_resource type="BoxMesh" id="Mesh_gun"]
-size = Vector3(0.07, 0.08, 0.3)
-
-[sub_resource type="BoxMesh" id="Mesh_flash"]
-size = Vector3(0.18, 0.18, 0.18)
-
-[sub_resource type="StandardMaterial3D" id="Mat_cover"]
-albedo_color = Color(0.12, 0.38, 0.32, 1)
+[sub_resource type="BoxMesh" id="Mesh_trim_cover_block"]
+size = Vector3(2.84, 0.06, 2.84)
+material = SubResource("Mat_trim_orange")
 
 [sub_resource type="BoxShape3D" id="BoxShape_cover_wall"]
 size = Vector3(1.2, 2.8, 7)
@@ -107,6 +146,109 @@ size = Vector3(2.8, 2.4, 2.8)
 [sub_resource type="BoxMesh" id="Mesh_cover_block"]
 size = Vector3(2.8, 2.4, 2.8)
 material = SubResource("Mat_cover")
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape_agent"]
+radius = 0.35
+height = 1.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_player"]
+albedo_color = Color(0.13, 0.36, 0.8, 1)
+roughness = 0.45
+
+[sub_resource type="CapsuleMesh" id="Mesh_player"]
+radius = 0.35
+height = 1.4
+material = SubResource("Mat_player")
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy"]
+albedo_color = Color(0.66, 0.15, 0.12, 1)
+roughness = 0.45
+
+[sub_resource type="CapsuleMesh" id="Mesh_enemy"]
+radius = 0.35
+height = 1.4
+material = SubResource("Mat_enemy")
+
+[sub_resource type="StandardMaterial3D" id="Mat_armor"]
+albedo_color = Color(0.11, 0.115, 0.13, 1)
+roughness = 0.55
+metallic = 0.3
+
+[sub_resource type="BoxMesh" id="Mesh_pack"]
+size = Vector3(0.42, 0.48, 0.2)
+material = SubResource("Mat_armor")
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy_visor"]
+albedo_color = Color(0.04, 0.04, 0.05, 1)
+roughness = 0.12
+metallic = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy_visor_glow"]
+shading_mode = 0
+albedo_color = Color(1.6, 0.22, 0.12, 1)
+
+[sub_resource type="BoxMesh" id="Mesh_visor_glow"]
+size = Vector3(0.34, 0.022, 0.01)
+material = SubResource("Mat_enemy_visor_glow")
+
+[sub_resource type="StandardMaterial3D" id="Mat_player_visor"]
+shading_mode = 0
+albedo_color = Color(0.5, 1.8, 2.6, 1)
+
+[sub_resource type="BoxMesh" id="Mesh_visor"]
+size = Vector3(0.46, 0.09, 0.2)
+
+[sub_resource type="StandardMaterial3D" id="Mat_gunmetal"]
+albedo_color = Color(0.085, 0.09, 0.105, 1)
+roughness = 0.55
+metallic = 0.15
+
+[sub_resource type="StandardMaterial3D" id="Mat_gun_body"]
+albedo_color = Color(0.19, 0.2, 0.235, 1)
+roughness = 0.65
+metallic = 0.1
+
+[sub_resource type="StandardMaterial3D" id="Mat_gun_accent"]
+shading_mode = 0
+albedo_color = Color(0.4, 1.5, 1.8, 1)
+
+[sub_resource type="BoxMesh" id="Mesh_vm_receiver"]
+size = Vector3(0.055, 0.075, 0.26)
+material = SubResource("Mat_gun_body")
+
+[sub_resource type="BoxMesh" id="Mesh_vm_barrel"]
+size = Vector3(0.028, 0.028, 0.17)
+material = SubResource("Mat_gunmetal")
+
+[sub_resource type="BoxMesh" id="Mesh_vm_grip"]
+size = Vector3(0.04, 0.075, 0.05)
+material = SubResource("Mat_gunmetal")
+
+[sub_resource type="BoxMesh" id="Mesh_vm_sight"]
+size = Vector3(0.022, 0.026, 0.07)
+material = SubResource("Mat_gunmetal")
+
+[sub_resource type="BoxMesh" id="Mesh_vm_accent"]
+size = Vector3(0.004, 0.012, 0.16)
+material = SubResource("Mat_gun_accent")
+
+[sub_resource type="BoxMesh" id="Mesh_enemy_gun"]
+size = Vector3(0.08, 0.1, 0.5)
+material = SubResource("Mat_gunmetal")
+
+[sub_resource type="StandardMaterial3D" id="Mat_player_flash"]
+shading_mode = 0
+albedo_color = Color(3.0, 2.3, 0.9, 1)
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy_flash"]
+shading_mode = 0
+albedo_color = Color(3.0, 0.8, 0.35, 1)
+
+[sub_resource type="SphereMesh" id="Mesh_flash"]
+radius = 0.5
+height = 1.0
+radial_segments = 8
+rings = 4
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_game")
@@ -131,96 +273,20 @@ layer = 120
 script = ExtResource("10_combat_hud")
 player_health_path = NodePath("../Player/Health")
 enemy_health_path = NodePath("../Enemy/Health")
-player_fill_path = NodePath("PlayerBar/Fill")
-enemy_fill_path = NodePath("EnemyBar/Fill")
-player_label_path = NodePath("PlayerBar/Label")
-enemy_label_path = NodePath("EnemyBar/Label")
-
-[node name="PlayerBar" type="ColorRect" parent="CombatHUD"]
-offset_left = 24.0
-offset_top = 24.0
-offset_right = 292.0
-offset_bottom = 66.0
-mouse_filter = 2
-color = Color(0.04, 0.05, 0.06, 0.92)
-
-[node name="Fill" type="ColorRect" parent="CombatHUD/PlayerBar"]
-offset_left = 4.0
-offset_top = 20.0
-offset_right = 264.0
-offset_bottom = 38.0
-mouse_filter = 2
-color = Color(0.12, 0.55, 0.95, 1)
-
-[node name="Label" type="Label" parent="CombatHUD/PlayerBar"]
-offset_left = 6.0
-offset_top = 1.0
-offset_right = 258.0
-offset_bottom = 21.0
-theme_override_font_sizes/font_size = 16
-text = "PLAYER  100 / 100"
-
-[node name="EnemyBar" type="ColorRect" parent="CombatHUD"]
-anchors_preset = 1
-anchor_left = 1.0
-anchor_right = 1.0
-offset_left = -292.0
-offset_top = 24.0
-offset_right = -24.0
-offset_bottom = 66.0
-grow_horizontal = 0
-mouse_filter = 2
-color = Color(0.04, 0.05, 0.06, 0.92)
-
-[node name="Fill" type="ColorRect" parent="CombatHUD/EnemyBar"]
-offset_left = 4.0
-offset_top = 20.0
-offset_right = 264.0
-offset_bottom = 38.0
-mouse_filter = 2
-color = Color(0.95, 0.22, 0.18, 1)
-
-[node name="Label" type="Label" parent="CombatHUD/EnemyBar"]
-offset_left = 6.0
-offset_top = 1.0
-offset_right = 258.0
-offset_bottom = 21.0
-theme_override_font_sizes/font_size = 16
-text = "ENEMY  100 / 100"
-horizontal_alignment = 2
 
 [node name="CrosshairUI" type="CanvasLayer" parent="."]
 layer = 128
 
-[node name="Horizontal" type="ColorRect" parent="CrosshairUI"]
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -10.0
-offset_top = -1.5
-offset_right = 10.0
-offset_bottom = 1.5
+[node name="Crosshair" type="Control" parent="CrosshairUI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-color = Color(1, 0.95, 0.2, 0.95)
-
-[node name="Vertical" type="ColorRect" parent="CrosshairUI"]
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -1.5
-offset_top = -10.0
-offset_right = 1.5
-offset_bottom = 10.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-color = Color(1, 0.95, 0.2, 0.95)
+script = ExtResource("15_crosshair")
+weapon_path = NodePath("../../Player/Camera3D/Weapon")
 
 [node name="Sync" type="Node" parent="."]
 script = ExtResource("8_sync")
@@ -231,9 +297,14 @@ speed_up = 1.0
 environment = SubResource("Env_main")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.707107, -0.353553, 0.612372, 0, 0.866025, 0.5, -0.707107, -0.353553, 0.612372, 0, 8, 0)
-light_energy = 1.4
+transform = Transform3D(0.766044, -0.413176, 0.492404, 0, 0.766044, 0.642788, -0.642788, -0.492404, 0.586824, 0, 10, 0)
+light_color = Color(1, 0.95, 0.88, 1)
+light_energy = 1.5
 shadow_enabled = true
+shadow_bias = 0.04
+shadow_blur = 1.5
+directional_shadow_mode = 1
+directional_shadow_max_distance = 45.0
 
 [node name="Arena" type="Node3D" parent="."]
 
@@ -282,6 +353,28 @@ shape = SubResource("BoxShape_wall_z")
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/EastWall"]
 mesh = SubResource("Mesh_wall_z")
 
+[node name="Trims" type="Node3D" parent="Arena"]
+
+[node name="NorthTrim" type="MeshInstance3D" parent="Arena/Trims"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.7, -11.47)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_x")
+
+[node name="SouthTrim" type="MeshInstance3D" parent="Arena/Trims"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.7, 11.47)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_x")
+
+[node name="WestTrim" type="MeshInstance3D" parent="Arena/Trims"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11.47, 2.7, 0)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_z")
+
+[node name="EastTrim" type="MeshInstance3D" parent="Arena/Trims"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11.47, 2.7, 0)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_z")
+
 [node name="CenterCoverWall" type="StaticBody3D" parent="Arena" groups=["cover"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 
@@ -290,6 +383,11 @@ shape = SubResource("BoxShape_cover_wall")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/CenterCoverWall"]
 mesh = SubResource("Mesh_cover_wall")
+
+[node name="Trim" type="MeshInstance3D" parent="Arena/CenterCoverWall"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_cover_wall")
 
 [node name="NorthCoverBlock" type="StaticBody3D" parent="Arena" groups=["cover"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.5, 0.7, -6.5)
@@ -300,6 +398,11 @@ shape = SubResource("BoxShape_cover_block")
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/NorthCoverBlock"]
 mesh = SubResource("Mesh_cover_block")
 
+[node name="Trim" type="MeshInstance3D" parent="Arena/NorthCoverBlock"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_cover_block")
+
 [node name="SouthCoverBlock" type="StaticBody3D" parent="Arena" groups=["cover"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.5, 0.7, 6.5)
 
@@ -309,6 +412,11 @@ shape = SubResource("BoxShape_cover_block")
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/SouthCoverBlock"]
 mesh = SubResource("Mesh_cover_block")
 
+[node name="Trim" type="MeshInstance3D" parent="Arena/SouthCoverBlock"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+cast_shadow = 0
+mesh = SubResource("Mesh_trim_cover_block")
+
 [node name="Player" type="CharacterBody3D" parent="." groups=["actors"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 1, 0)
 script = ExtResource("3_player")
@@ -317,6 +425,8 @@ weapon_path = NodePath("Camera3D/Weapon")
 camera_path = NodePath("Camera3D")
 target_path = NodePath("../Enemy")
 ai_controller_path = NodePath("PlayerAIController3D")
+view_camera_path = NodePath("ViewCamera")
+view_model_path = NodePath("ViewCamera/ViewModel")
 model_aim_height = 0.0
 model_auto_fire_enabled = true
 model_auto_fire_reaction_delay_seconds = 0.25
@@ -326,8 +436,24 @@ scripted_profile = "human"
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
 shape = SubResource("CapsuleShape_agent")
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Player"]
+[node name="Model" type="Node3D" parent="Player"]
+script = ExtResource("16_actor_model")
+flash_mesh_paths = Array[NodePath]([NodePath("Body")])
+
+[node name="Body" type="MeshInstance3D" parent="Player/Model"]
+layers = 2
 mesh = SubResource("Mesh_player")
+
+[node name="Visor" type="MeshInstance3D" parent="Player/Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, -0.24)
+layers = 2
+mesh = SubResource("Mesh_visor")
+surface_material_override/0 = SubResource("Mat_player_visor")
+
+[node name="Pack" type="MeshInstance3D" parent="Player/Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0.3)
+layers = 2
+mesh = SubResource("Mesh_pack")
 
 [node name="Health" type="Node" parent="Player"]
 script = ExtResource("4_health")
@@ -335,7 +461,7 @@ max_health = 100
 
 [node name="Camera3D" type="Camera3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, -0.05)
-current = true
+fov = 80.0
 
 [node name="Weapon" type="Node3D" parent="Player/Camera3D"]
 script = ExtResource("5_weapon")
@@ -343,7 +469,56 @@ owner_id = "player"
 damage = 34
 max_range = 50.0
 cooldown_seconds = 0.18
-tracer_color = Color(1, 0.9, 0.2, 1)
+muzzle_path = NodePath("../../ViewCamera/ViewModel/Muzzle")
+muzzle_flash_path = NodePath("../../ViewCamera/ViewModel/MuzzleFlash")
+tracer_color = Color(1, 0.86, 0.35, 1)
+tracer_lifetime_seconds = 0.07
+positional_sound = false
+
+[node name="ViewCamera" type="Camera3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, -0.05)
+cull_mask = 1048573
+current = true
+fov = 80.0
+near = 0.03
+
+[node name="ViewModel" type="Node3D" parent="Player/ViewCamera"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.15, -0.14, -0.42)
+script = ExtResource("14_view_model")
+
+[node name="Receiver" type="MeshInstance3D" parent="Player/ViewCamera/ViewModel"]
+cast_shadow = 0
+mesh = SubResource("Mesh_vm_receiver")
+
+[node name="Barrel" type="MeshInstance3D" parent="Player/ViewCamera/ViewModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, -0.2)
+cast_shadow = 0
+mesh = SubResource("Mesh_vm_barrel")
+
+[node name="Grip" type="MeshInstance3D" parent="Player/ViewCamera/ViewModel"]
+transform = Transform3D(1, 0, 0, 0, 0.94, 0.342, 0, -0.342, 0.94, 0, -0.06, 0.07)
+cast_shadow = 0
+mesh = SubResource("Mesh_vm_grip")
+
+[node name="Sight" type="MeshInstance3D" parent="Player/ViewCamera/ViewModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, -0.045)
+cast_shadow = 0
+mesh = SubResource("Mesh_vm_sight")
+
+[node name="AccentLeft" type="MeshInstance3D" parent="Player/ViewCamera/ViewModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.029, 0.015, -0.015)
+cast_shadow = 0
+mesh = SubResource("Mesh_vm_accent")
+
+[node name="Muzzle" type="Marker3D" parent="Player/ViewCamera/ViewModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, -0.29)
+
+[node name="MuzzleFlash" type="MeshInstance3D" parent="Player/ViewCamera/ViewModel"]
+visible = false
+transform = Transform3D(0.07, 0, 0, 0, 0.07, 0, 0, 0, 0.12, 0, 0.01, -0.32)
+cast_shadow = 0
+mesh = SubResource("Mesh_flash")
+surface_material_override/0 = SubResource("Mat_player_flash")
 
 [node name="PlayerAIController3D" type="Node3D" parent="Player"]
 script = ExtResource("11_player_ai")
@@ -352,20 +527,6 @@ player_path = NodePath("..")
 target_path = NodePath("../../Enemy")
 game_path = NodePath("../..")
 max_episode_steps = 900
-
-[node name="GunMesh" type="MeshInstance3D" parent="Player/Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, -0.2, -0.5)
-mesh = SubResource("Mesh_gun")
-surface_material_override/0 = SubResource("Mat_player_gun")
-
-[node name="Muzzle" type="Marker3D" parent="Player/Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28, -0.22, -0.76)
-
-[node name="MuzzleFlash" type="MeshInstance3D" parent="Player/Camera3D/Weapon"]
-visible = false
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28, -0.22, -0.82)
-mesh = SubResource("Mesh_flash")
-surface_material_override/0 = SubResource("Mat_player_flash")
 
 [node name="Enemy" type="CharacterBody3D" parent="." groups=["actors"]]
 transform = Transform3D(-1, 0, 8.74228e-08, 0, 1, 0, -8.74228e-08, 0, -1, 4, 1, 0)
@@ -379,8 +540,26 @@ model_difficulty_profile = "adaptive"
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Enemy"]
 shape = SubResource("CapsuleShape_agent")
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Enemy"]
+[node name="Model" type="Node3D" parent="Enemy"]
+script = ExtResource("16_actor_model")
+flash_mesh_paths = Array[NodePath]([NodePath("Body")])
+
+[node name="Body" type="MeshInstance3D" parent="Enemy/Model"]
 mesh = SubResource("Mesh_enemy")
+
+[node name="Visor" type="MeshInstance3D" parent="Enemy/Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, -0.24)
+mesh = SubResource("Mesh_visor")
+surface_material_override/0 = SubResource("Mat_enemy_visor")
+
+[node name="VisorGlow" type="MeshInstance3D" parent="Enemy/Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, -0.343)
+cast_shadow = 0
+mesh = SubResource("Mesh_visor_glow")
+
+[node name="Pack" type="MeshInstance3D" parent="Enemy/Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0.3)
+mesh = SubResource("Mesh_pack")
 
 [node name="Health" type="Node" parent="Enemy"]
 script = ExtResource("4_health")
@@ -393,18 +572,20 @@ owner_id = "enemy"
 damage = 50
 max_range = 35.0
 cooldown_seconds = 0.25
-tracer_color = Color(1, 0.12, 0.05, 1)
+tracer_color = Color(1, 0.3, 0.18, 1)
+tracer_lifetime_seconds = 0.07
 
 [node name="GunMesh" type="MeshInstance3D" parent="Enemy/Weapon"]
-mesh = SubResource("Mesh_gun")
-surface_material_override/0 = SubResource("Mat_enemy_gun")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, -0.26, -0.05)
+mesh = SubResource("Mesh_enemy_gun")
 
 [node name="Muzzle" type="Marker3D" parent="Enemy/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, -0.26, -0.32)
 
 [node name="MuzzleFlash" type="MeshInstance3D" parent="Enemy/Weapon"]
 visible = false
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.45)
+transform = Transform3D(0.16, 0, 0, 0, 0.16, 0, 0, 0, 0.28, 0.32, -0.26, -0.41)
+cast_shadow = 0
 mesh = SubResource("Mesh_flash")
 surface_material_override/0 = SubResource("Mat_enemy_flash")
 

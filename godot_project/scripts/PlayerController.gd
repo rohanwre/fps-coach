@@ -11,9 +11,15 @@ class_name PlayerController
 @export var camera_path: NodePath
 @export var target_path: NodePath
 @export var ai_controller_path: NodePath
+## Render-only camera. The Camera3D above stays the logic camera (aim rays, AI
+## observations); this one is what the screen shows. See _update_view_camera().
+@export var view_camera_path: NodePath
+@export var view_model_path: NodePath
 
 @export var move_speed := 7.0
 @export var mouse_sensitivity := 0.0025
+## Multiplier on mouse_sensitivity, set from the menu's sensitivity slider.
+var sensitivity_scale := 1.0
 @export var gravity := 24.0
 @export var model_turn_speed := 4.0
 @export var model_aim_assist_enabled := true
@@ -33,6 +39,8 @@ class_name PlayerController
 @onready var camera: Camera3D = get_node(camera_path)
 @onready var target: Node3D = get_node(target_path)
 @onready var ai_controller: Node = get_node_or_null(ai_controller_path)
+@onready var view_camera: Camera3D = get_node_or_null(view_camera_path)
+@onready var view_model: Node3D = get_node_or_null(view_model_path)
 
 var _look_pitch := 0.0
 var _spawn_transform := Transform3D.IDENTITY
@@ -87,6 +95,34 @@ func _ready() -> void:
 	_spawn_transform = global_transform
 	if ai_controller != null and ai_controller.has_method("init"):
 		ai_controller.init(self)
+	if view_camera != null:
+		# Placed by hand every rendered frame, so the engine must not also
+		# interpolate it or carry it along with the body.
+		view_camera.top_level = true
+		view_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		view_camera.fov = camera.fov
+		view_camera.make_current()
+		_update_view_camera()
+
+
+func _process(_delta: float) -> void:
+	_update_view_camera()
+
+
+## Physics runs at a fixed 60 Hz and the engine interpolates bodies between
+## ticks, so movement looks smooth at any refresh rate (60, 144, 180 Hz...).
+## The view camera takes its position from that interpolated transform, but its
+## rotation straight from the mouse, so looking around never waits for a tick.
+func _update_view_camera() -> void:
+	if view_camera == null:
+		return
+	var eye := camera.get_global_transform_interpolated()
+	var basis := eye.basis
+	if scripted_profile == "human" and not is_model_controlled():
+		basis = Basis.from_euler(Vector3(_look_pitch, global_rotation.y, 0.0))
+	if view_model != null and view_model.has_method("get_camera_kick"):
+		basis = basis * Basis.from_euler(view_model.get_camera_kick())
+	view_camera.global_transform = Transform3D(basis, eye.origin)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -133,6 +169,8 @@ func reset_for_round() -> void:
 	health.reset_health()
 	weapon.reset_weapon()
 	clear_control_input()
+	# Teleported back to spawn: don't interpolate across the map.
+	reset_physics_interpolation()
 	_scripted_strafe_direction = 1.0
 	_scripted_strafe_flip_timer = 0.0
 	_scripted_post_shot_timer = 0.0
@@ -364,10 +402,13 @@ func _resolve_scripted_profile() -> Dictionary:
 
 
 func _rotate_view(mouse_delta: Vector2) -> void:
-	rotate_y(-mouse_delta.x * mouse_sensitivity)
+	var sensitivity := mouse_sensitivity * sensitivity_scale
+	rotate_y(-mouse_delta.x * sensitivity)
+	if view_model != null and view_model.has_method("add_sway"):
+		view_model.add_sway(mouse_delta * sensitivity_scale)
 
 	_look_pitch = clamp(
-		_look_pitch - mouse_delta.y * mouse_sensitivity,
+		_look_pitch - mouse_delta.y * sensitivity,
 		deg_to_rad(-85.0),
 		deg_to_rad(85.0)
 	)
@@ -377,4 +418,5 @@ func _rotate_view(mouse_delta: Vector2) -> void:
 func _shoot() -> void:
 	var origin := camera.global_position
 	var direction := -camera.global_basis.z
-	weapon.shoot(origin, direction, self)
+	if weapon.shoot(origin, direction, self) and view_model != null and view_model.has_method("kick"):
+		view_model.kick()
