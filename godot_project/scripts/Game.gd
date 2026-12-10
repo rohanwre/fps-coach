@@ -59,6 +59,11 @@ var _match_id := 0
 var _log_has_match := false
 var _web_time_scale := 1.0
 var _autostart_demo := false
+## The match setup chosen in the menu (see MatchUI.default_setup()).
+var _setup: Dictionary = {}
+var _coach_tips_enabled := true
+## Setup choices from the page URL (?mode=, ?enemy=, ?difficulty=) for ?demo.
+var _url_setup: Dictionary = {}
 
 var _round_index := 0
 var _round_is_resetting := false
@@ -120,7 +125,9 @@ func _watch_for_training_connection() -> void:
 	elif _autostart_demo and _state == MatchState.MENU:
 		# ?demo in the URL: skip the menu and start the AI demo right away. Waiting
 		# until here lets the RL Sync node finish its startup first.
-		_on_demo_requested("adaptive")
+		var setup := MatchUI.default_setup()
+		setup.merge(_url_setup, true)
+		_on_demo_requested(setup)
 
 
 func _enter_training_mode() -> void:
@@ -140,32 +147,58 @@ func _enter_menu() -> void:
 	match_ui.show_menu()
 
 
-func _on_demo_requested(difficulty: String) -> void:
+func _on_demo_requested(setup: Dictionary) -> void:
 	_demo_mode = true
 	player.scripted_profile = "hard"
 	player.scripted_shot_alignment_override = 0.998
-	_configure_enemy(difficulty)
+	_configure_match(setup)
 	_begin_match()
 
 
-func _on_start_requested(difficulty: String) -> void:
+func _on_start_requested(setup: Dictionary) -> void:
 	_demo_mode = false
 	player.scripted_profile = "human"
 	player.scripted_shot_alignment_override = 0.0
-	_configure_enemy(difficulty)
+	_configure_match(setup)
 	_begin_match()
 
 
-func _configure_enemy(difficulty: String) -> void:
-	enemy.scripted_profile = difficulty
+## Applies the menu's match setup: training type, enemy type, difficulty, and
+## the tuning sliders. Training runs never come through here.
+func _configure_match(setup: Dictionary) -> void:
+	_setup = MatchUI.default_setup()
+	_setup.merge(setup, true)
+	if not str(_setup["mode"]) in ["duel", "targets", "tracking"]:
+		_setup["mode"] = "duel"
+	var mode := str(_setup["mode"])
+	var enemy_type := str(_setup["enemy_type"])
+	if mode == "tracking":
+		enemy_type = "strafer"
+	# Only the duel enemy shoots back; the drills are pure aim practice. Only
+	# the enemy hunts: if both sides flanked they would chase each other around
+	# the wall (the human or demo bot holds or moves on their own).
+	enemy.configure_for_human(str(_setup["difficulty"]), enemy_type, mode == "duel")
 	enemy.scripted_aim_spread_enabled = true
-	# Only the enemy hunts. If both sides flank they chase each other around the
-	# wall; the human (or demo bot) holds or moves on their own.
-	enemy.scripted_flank_enabled = true
-	# Training keeps the scene's 50 damage; human duels use the player's 34 so
-	# both sides need three hits.
-	enemy.weapon.damage = player.weapon.damage
+	enemy.custom_fire_rate_scale = float(_setup["enemy_fire_rate"])
+	enemy.custom_accuracy_scale = float(_setup["enemy_accuracy"])
+	enemy.custom_speed_scale = float(_setup["enemy_speed"])
+	# Damage comes from "hits to kill": 3 hits is 34 damage, 1 hit is 100.
+	var hits_to_kill_player := maxi(int(_setup["hits_you_can_take"]), 1)
+	var hits_to_kill_enemy := maxi(int(_setup["hits_to_kill_enemy"]), 1)
+	if mode == "tracking":
+		hits_to_kill_enemy *= 3  # a tanky target you have to stay on
+	enemy.weapon.damage = ceili(float(player.health.max_health) / float(hits_to_kill_player))
+	player.weapon.damage = ceili(float(enemy.health.max_health) / float(hits_to_kill_enemy))
+	rounds_to_win = clampi(int(_setup["rounds"]), 1, 15)
+	max_rounds_per_match = maxi(rounds_to_win * 3, 5)
+	round_time_limit_seconds = float(_setup["round_time"])
+	_coach_tips_enabled = bool(_setup["coach_tips"]) and mode == "duel"
+	player.set_view_fov(float(_setup["fov"]))
 	enemy.reset_adaptive_difficulty()
+
+
+func _is_drill() -> bool:
+	return str(_setup.get("mode", "duel")) != "duel"
 
 
 func _on_restart_requested() -> void:
@@ -195,6 +228,7 @@ func _begin_match() -> void:
 	enemy.reset_for_round()
 	_state = MatchState.PLAYING
 	match_ui.show_hud(_demo_mode)
+	match_ui.set_mode(str(_setup.get("mode", "duel")))
 	match_ui.set_score(_player_round_wins, _enemy_round_wins, rounds_to_win)
 	if not _demo_mode:
 		_capture_mouse()
@@ -275,6 +309,10 @@ func _apply_web_url_options() -> void:
 		if pair.size() == 2 and pair[0] == "timescale" and pair[1].is_valid_float():
 			# Applied at match start: the RL Sync node resets time_scale during startup.
 			_web_time_scale = clampf(float(pair[1]), 0.25, 8.0)
+		# ?demo&mode=tracking&enemy=rusher&difficulty=hard picks what the demo plays.
+		var url_keys := {"mode": "mode", "enemy": "enemy_type", "difficulty": "difficulty"}
+		if pair.size() == 2 and url_keys.has(pair[0]):
+			_url_setup[url_keys[pair[0]]] = pair[1].uri_decode().to_lower()
 		if pair.size() == 2 and pair[0] == "quality" and pair[1] == "low":
 			_apply_low_quality()
 		if pair.size() == 2 and pair[0] == "quality" and pair[1] == "high":
@@ -305,6 +343,13 @@ func _set_actors_active(active: bool) -> void:
 	var mode := Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
 	player.process_mode = mode
 	enemy.process_mode = mode
+	# Health bars and crosshair only belong on screen during a match (they would
+	# peek out from behind the menu and report otherwise).
+	var in_match := _state == MatchState.PLAYING or _state == MatchState.PAUSED or _state == MatchState.TRAINING
+	for hud_name in ["CombatHUD", "CrosshairUI"]:
+		var hud := get_node_or_null(hud_name) as CanvasLayer
+		if hud != null:
+			hud.visible = in_match
 
 
 var _web_stats_elapsed := 0.0
@@ -334,7 +379,7 @@ func _process(delta: float) -> void:
 	_live_tip_elapsed_seconds += delta
 	if not _round_is_resetting:
 		_round_elapsed_seconds += delta
-		match_ui.set_round_info(_round_index, enemy.get_active_scripted_profile(), enemy.scripted_profile == "adaptive", maxf(round_time_limit_seconds - _round_elapsed_seconds, 0.0))
+		match_ui.set_round_info(_round_index, enemy.get_active_scripted_profile(), enemy.scripted_profile == "adaptive", maxf(round_time_limit_seconds - _round_elapsed_seconds, 0.0), enemy.archetype)
 		if round_time_limit_seconds > 0.0 and _round_elapsed_seconds >= round_time_limit_seconds:
 			_end_round_draw()
 
@@ -360,7 +405,7 @@ func _end_round_draw() -> void:
 func _handle_interactive_round_end(killer_id: String, dead_actor_id: String) -> void:
 	if dead_actor_id == "enemy":
 		_player_round_wins += 1
-		match_ui.show_round_result("Round won", Color(0.35, 0.85, 1.0))
+		match_ui.show_round_result("Target down" if _is_drill() else "Round won", Color(0.35, 0.85, 1.0))
 	elif dead_actor_id == "player":
 		_enemy_round_wins += 1
 		match_ui.show_round_result("Round lost", Color(1.0, 0.4, 0.35))
@@ -427,6 +472,8 @@ func _build_match_stats() -> Dictionary:
 		"early_damage_rounds": _match_early_damage_rounds.duplicate(),
 		"difficulty_path": _match_difficulty_path.duplicate(),
 		"enemy_profile": enemy.scripted_profile,
+		"mode": str(_setup.get("mode", "duel")),
+		"enemy_type": enemy.archetype,
 	}
 
 
@@ -436,6 +483,8 @@ func _maybe_show_live_tip(macro_state: Dictionary) -> void:
 	_match_macro_checks += 1
 	if bool(macro_state.get("player_in_danger", false)):
 		_match_danger_checks += 1
+	if not _coach_tips_enabled:
+		return
 	var decision := CoachingAgent.recommend_macro_decision(macro_state)
 	var key := str(decision["decision"])
 	# Only interrupt the player for calls that change what they should do.
@@ -767,6 +816,7 @@ func _record_player_skill_round(killer_id: String, dead_actor_id: String, end_re
 	while _player_skill_history.size() > adaptive_skill_window_rounds:
 		_player_skill_history.pop_front()
 
+	enemy.adapt_after_round(dead_actor_id == "enemy", dead_actor_id == "player", _current_player_damage_dealt)
 	var summary := _build_player_skill_summary()
 	var previous_ppo_difficulty := enemy.get_active_model_difficulty_profile()
 	enemy.set_adaptive_skill_trend(str(summary["recent_trend"]))

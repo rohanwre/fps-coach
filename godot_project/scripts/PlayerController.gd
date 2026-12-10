@@ -105,6 +105,13 @@ func _ready() -> void:
 		_update_view_camera()
 
 
+## Field of view of what the player sees. The logic camera keeps its own FOV,
+## so aiming and the AI's observations don't change with this setting.
+func set_view_fov(degrees: float) -> void:
+	if view_camera != null:
+		view_camera.fov = clampf(degrees, 60.0, 120.0)
+
+
 func _process(_delta: float) -> void:
 	_update_view_camera()
 

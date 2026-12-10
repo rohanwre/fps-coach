@@ -15,10 +15,17 @@ a bot plays your side.
 
 ## What it does
 
-- **Adaptive opponent.** The enemy tracks your recent rounds (hit rate, damage
-  traded, kills and deaths) and steps its difficulty between easy, medium, and
-  hard. It flanks around cover instead of waiting behind it, and its aim has
-  per-difficulty spread so it plays like a person, not an aimbot.
+- **Adaptive opponent.** Five difficulty levels (Beginner to Expert) that
+  differ in reaction time, aim spread, fire rate, and movement. On Adaptive the
+  enemy starts on Easy, drops a level after every round you lose (two if you
+  never landed a hit), climbs only after two wins in a row, and eases off while
+  you are one hit from death. It flanks around cover instead of waiting behind
+  it, and its aim spread makes it play like a person, not an aimbot.
+- **Training setup.** Pick a training type (Duel, Target practice where the
+  enemy never shoots back, or a Tracking drill against a fast side-stepping
+  target), an enemy type (Balanced, Rusher, Marksman, Strafer, Turret), and tune
+  hits you can take, hits to down the enemy, enemy fire rate, accuracy, and
+  speed, rounds, round time, and field of view. Choices are saved between visits.
 - **Live tactical coaching.** Every couple of seconds the coach reads the
   macro state (both players' health, line of sight, distance to cover) and
   calls out when to take cover, retreat, or push.
@@ -55,8 +62,10 @@ directly, and pointer lock asks for raw input. Result on an Intel iGPU laptop
 at 180 Hz: no frames over 100 ms (previously 10-18 per 15 s) and a
 99th-percentile frame time of 17 ms.
 
-URL options: `?demo` starts the AI demo, `?quality=low` drops shadows and fog
-for slow machines, and `?quality=high` adds bloom.
+URL options: `?demo` starts the AI demo (add `&mode=targets|tracking`,
+`&enemy=rusher|marksman|strafer|turret`, or `&difficulty=beginner` through
+`expert` to pick what it plays), `?quality=low` drops shadows and fog for slow
+machines, and `?quality=high` adds bloom.
 
 The coaching logic exists twice on purpose: `coaching/agent_workflow.py` for
 offline analysis, and `godot_project/scripts/CoachingAgent.gd`, a port of it

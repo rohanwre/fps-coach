@@ -65,6 +65,23 @@ var _skill_trend_streak := 0
 var _scripted_spread_degrees := 0.0
 var _hidden_seconds := 0.0
 
+# --- Human play (menu matches) -------------------------------------------------
+# Training and benchmarks keep PROFILE_SETTINGS and the easy/medium/hard ladder
+# exactly as before. Matches started from the menu switch to HUMAN_PROFILES,
+# the enemy type, and the custom tuning sliders through configure_for_human().
+var use_human_profiles := false
+var archetype := "balanced"
+## False in the aim drills: the enemy moves but never shoots back.
+var fire_enabled := true
+## Custom match sliders. 1.0 means "as the difficulty level sets it".
+var custom_fire_rate_scale := 1.0
+var custom_accuracy_scale := 1.0
+var custom_speed_scale := 1.0
+var _base_cooldown_seconds := 0.25
+var _human_adaptive_index := 1
+var _human_win_streak := 0
+var _strafe_flip_range := Vector2(0.35, 1.15)
+
 const PROFILE_SETTINGS := {
 	"easy": {
 		"preferred_distance": 8.5,
@@ -98,6 +115,58 @@ const PROFILE_SETTINGS := {
 	},
 }
 const ADAPTIVE_PROFILE_ORDER := ["easy", "medium", "hard"]
+
+## Difficulty levels for people playing from the menu. Each step changes how
+## fast the enemy reacts, how tightly it aims, how often it fires, and how
+## quickly it moves and turns, so the gap between levels is easy to feel.
+const HUMAN_PROFILE_ORDER := ["beginner", "easy", "medium", "hard", "expert"]
+const HUMAN_PROFILES := {
+	"beginner": {
+		"preferred_distance": 9.5, "stopping_distance": 6.0, "strafe_strength": 0.15,
+		"turn_multiplier": 0.4, "aggression": 0.45, "shot_alignment_threshold": 0.85,
+		"reaction_delay": 1.1, "aim_spread_degrees": 10.0, "cooldown_scale": 2.8, "speed_scale": 0.65,
+	},
+	"easy": {
+		"preferred_distance": 8.5, "stopping_distance": 5.0, "strafe_strength": 0.3,
+		"turn_multiplier": 0.55, "aggression": 0.6, "shot_alignment_threshold": 0.7,
+		"reaction_delay": 0.8, "aim_spread_degrees": 7.0, "cooldown_scale": 2.0, "speed_scale": 0.8,
+	},
+	"medium": {
+		"preferred_distance": 7.0, "stopping_distance": 4.0, "strafe_strength": 0.55,
+		"turn_multiplier": 0.85, "aggression": 0.9, "shot_alignment_threshold": 0.45,
+		"reaction_delay": 0.5, "aim_spread_degrees": 4.0, "cooldown_scale": 1.35, "speed_scale": 0.95,
+	},
+	"hard": {
+		"preferred_distance": 6.0, "stopping_distance": 3.0, "strafe_strength": 0.8,
+		"turn_multiplier": 1.15, "aggression": 1.15, "shot_alignment_threshold": 0.25,
+		"reaction_delay": 0.3, "aim_spread_degrees": 2.4, "cooldown_scale": 1.0, "speed_scale": 1.05,
+	},
+	"expert": {
+		"preferred_distance": 5.5, "stopping_distance": 2.5, "strafe_strength": 1.0,
+		"turn_multiplier": 1.5, "aggression": 1.3, "shot_alignment_threshold": 0.15,
+		"reaction_delay": 0.2, "aim_spread_degrees": 1.4, "cooldown_scale": 0.85, "speed_scale": 1.15,
+	},
+}
+
+## Enemy types: how it moves and fights, layered on top of the difficulty level.
+## "_scale" keys multiply the level's value; plain keys replace it.
+const ARCHETYPES := {
+	"balanced": {},
+	"rusher": {
+		"preferred_distance": 3.0, "stopping_distance": 1.5, "aggression_scale": 1.5,
+		"strafe_scale": 0.7, "speed_scale": 1.15, "spread_scale": 1.25, "flank": true, "flank_after": 0.4,
+	},
+	"marksman": {
+		"preferred_distance": 13.0, "stopping_distance": 9.0, "strafe_scale": 0.4,
+		"spread_scale": 0.55, "cooldown_scale": 1.7, "speed_scale": 0.85, "flank": false,
+	},
+	"strafer": {
+		"strafe_strength": 1.0, "speed_scale": 1.25, "flip_min": 0.2, "flip_max": 0.55, "flank": true,
+	},
+	"turret": {
+		"speed_scale": 0.0, "flank": false,
+	},
+}
 const MODEL_DIFFICULTY_SETTINGS := {
 	"easy": {
 		"reaction_delay": 0.4,
@@ -128,6 +197,7 @@ const MODEL_DIFFICULTY_SETTINGS := {
 
 func _ready() -> void:
 	_spawn_transform = global_transform
+	_base_cooldown_seconds = weapon.cooldown_seconds
 	_apply_model_difficulty_settings()
 	if ai_controller != null and ai_controller.has_method("init"):
 		ai_controller.init(self)
@@ -197,7 +267,42 @@ func is_model_controlled() -> bool:
 func get_active_scripted_profile() -> String:
 	if scripted_profile != "adaptive":
 		return scripted_profile
+	if use_human_profiles:
+		return HUMAN_PROFILE_ORDER[_human_adaptive_index]
 	return ADAPTIVE_PROFILE_ORDER[_adaptive_profile_index]
+
+
+## Called by Game when a match starts from the menu. Training never calls it.
+func configure_for_human(difficulty: String, enemy_type: String, can_fire: bool) -> void:
+	use_human_profiles = true
+	scripted_profile = difficulty if (difficulty in HUMAN_PROFILES or difficulty == "adaptive") else "adaptive"
+	archetype = enemy_type if enemy_type in ARCHETYPES else "balanced"
+	fire_enabled = can_fire
+	var type_settings: Dictionary = ARCHETYPES[archetype]
+	scripted_flank_enabled = bool(type_settings.get("flank", true))
+	flank_after_hidden_seconds = float(type_settings.get("flank_after", 1.0))
+	_strafe_flip_range = Vector2(float(type_settings.get("flip_min", 0.35)), float(type_settings.get("flip_max", 1.15)))
+	# Adaptive starts at Easy, not Medium: a first-time player should win
+	# rounds early and let the enemy climb from there.
+	_human_adaptive_index = 1
+	_human_win_streak = 0
+
+
+## Human-play adaptation, run after every round. It reacts faster than the
+## training ladder: one lost round steps the enemy down, a round lost without
+## landing a hit steps it down two, and it only steps up after two wins in a row.
+func adapt_after_round(player_won: bool, player_lost: bool, player_damage_dealt: int) -> void:
+	if not use_human_profiles or scripted_profile != "adaptive":
+		return
+	if player_lost:
+		_human_win_streak = 0
+		var steps := 2 if player_damage_dealt <= 0 else 1
+		_human_adaptive_index = maxi(_human_adaptive_index - steps, 0)
+	elif player_won:
+		_human_win_streak += 1
+		if _human_win_streak >= 2:
+			_human_win_streak = 0
+			_human_adaptive_index = mini(_human_adaptive_index + 1, HUMAN_PROFILE_ORDER.size() - 1)
 
 
 func get_active_model_difficulty_profile() -> String:
@@ -318,7 +423,7 @@ func _apply_scripted_fallback(delta: float) -> void:
 	_strafe_flip_timer -= delta
 	if _strafe_flip_timer <= 0.0 and not flanking:
 		_strafe_direction *= -1.0
-		_strafe_flip_timer = randf_range(0.35, 1.15)
+		_strafe_flip_timer = randf_range(_strafe_flip_range.x, _strafe_flip_range.y)
 
 	var to_target_horizontal := to_target.normalized() if distance > 0.001 else -global_basis.z
 	var strafe_direction := to_target_horizontal.cross(Vector3.UP).normalized() * _strafe_direction
@@ -334,7 +439,9 @@ func _apply_scripted_fallback(delta: float) -> void:
 
 	var threshold: float = float(profile["shot_alignment_threshold"])
 	var reaction_delay: float = float(profile["reaction_delay"])
-	if weapon.can_shoot() and _has_line_of_sight_this_tick:
+	if use_human_profiles:
+		weapon.cooldown_seconds = _base_cooldown_seconds * float(profile.get("cooldown_scale", 1.0)) / maxf(custom_fire_rate_scale, 0.05)
+	if fire_enabled and weapon.can_shoot() and _has_line_of_sight_this_tick:
 		_scripted_spread_degrees = float(profile.get("aim_spread_degrees", 0.0)) if scripted_aim_spread_enabled else 0.0
 		_try_shoot_at_target(threshold, reaction_delay)
 		_scripted_spread_degrees = 0.0
@@ -400,6 +507,8 @@ func _apply_world_movement(move_direction: Vector3, delta: float) -> void:
 			get_active_model_difficulty_profile(),
 			MODEL_DIFFICULTY_SETTINGS["medium"]
 		)["move_speed_multiplier"])
+	elif use_human_profiles:
+		speed_multiplier = float(_resolve_scripted_profile().get("speed_scale", 1.0)) * custom_speed_scale
 	velocity.x = move_direction.x * move_speed * speed_multiplier
 	velocity.z = move_direction.z * move_speed * speed_multiplier
 
@@ -527,6 +636,8 @@ func _apply_scripted_obstacle_avoidance(move_direction: Vector3, fallback_strafe
 
 
 func _resolve_scripted_profile() -> Dictionary:
+	if use_human_profiles:
+		return _resolve_human_profile()
 	if scripted_profile != "adaptive":
 		return PROFILE_SETTINGS.get(scripted_profile, PROFILE_SETTINGS["medium"])
 
@@ -542,6 +653,31 @@ func _resolve_scripted_profile() -> Dictionary:
 	if health_advantage < -0.2:
 		return PROFILE_SETTINGS["easy"]
 	return PROFILE_SETTINGS.get(active_profile, PROFILE_SETTINGS["medium"])
+
+
+func _resolve_human_profile() -> Dictionary:
+	var level := get_active_scripted_profile()
+	var index := HUMAN_PROFILE_ORDER.find(level)
+	if scripted_profile == "adaptive" and index > 0:
+		# Mercy rule: when the player is one hit from dying, ease off a level
+		# so a close round stays winnable instead of snowballing.
+		var target_controller := target as PlayerController
+		if target_controller != null and target_controller.health.get_health_fraction() <= 0.35:
+			index -= 1
+	var settings: Dictionary = HUMAN_PROFILES[HUMAN_PROFILE_ORDER[maxi(index, 0)]].duplicate()
+	var type_settings: Dictionary = ARCHETYPES.get(archetype, {})
+	for key in ["preferred_distance", "stopping_distance", "strafe_strength"]:
+		if type_settings.has(key):
+			settings[key] = type_settings[key]
+	settings["aggression"] = float(settings["aggression"]) * float(type_settings.get("aggression_scale", 1.0))
+	settings["strafe_strength"] = float(settings["strafe_strength"]) * float(type_settings.get("strafe_scale", 1.0))
+	settings["speed_scale"] = float(settings["speed_scale"]) * float(type_settings.get("speed_scale", 1.0))
+	settings["cooldown_scale"] = float(settings["cooldown_scale"]) * float(type_settings.get("cooldown_scale", 1.0))
+	settings["aim_spread_degrees"] = (
+		float(settings["aim_spread_degrees"]) * float(type_settings.get("spread_scale", 1.0))
+		/ maxf(custom_accuracy_scale, 0.05)
+	)
+	return settings
 
 
 func _apply_model_difficulty_settings() -> void:
